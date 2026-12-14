@@ -1,20 +1,27 @@
 function build_SIMblueROV2_top(openModel, populateInternals)
-% build_SIMblueROV2_top  Build the streamlined 5-module Top-Level Simulink
-% system for BlueROV2 (SIMblueROV2_System.slx, MATLAB R2026a).
+% build_SIMblueROV2_top  Build the clean 4-module Top-Level Simulink system
+% for BlueROV2 (SIMblueROV2_System.slx, MATLAB R2026a).
 %
-% Top-Level Architecture (5 Subsystems + External Wrench Sum):
-%   1. Guidance        (Ts = 0.05s) : eta -> [z_d, zdot_d, psi_d, r_d, y_e]
-%   2. Controller      (Ts = 0.05s) : [z_d, zdot_d, psi_d, r_d, nu, eta, nu_c]
-%                                     -> [tau_ctrl, tau_cmd, rpm_cmd, rpm]
-%   3. Environment     (Mixed)      : [eta, nu]
-%                                     -> [nu_c, nu_c_dot, tau_wave1, tau_wave2]
-%   4. BlueROV2_Model  (Continuous) : [tau_ext, nu_c, nu_c_dot] -> [nu, eta]
-%   5. Signal_Logging  (Ts = 0.05s) : logs 45-col simdata_slx + live Scopes
+% Top-Level Architecture (4 Functional Modules + Native Signal Logging):
+%   1. Guidance       (Ts = 0.05s) : eta -> [z_d, zdot_d, psi_d, r_d, y_e]
+%   2. Controller     (Ts = 0.05s) : [z_d, zdot_d, psi_d, r_d, nu, eta, nu_c]
+%                                    -> [tau_ctrl, tau_cmd, rpm_cmd, rpm]
+%   3. Environment    (Mixed)      : [eta, nu]
+%                                    -> [nu_c, nu_c_dot, tau_wave1, tau_wave2]
+%   4. BlueROV2_Model (Continuous) : [tau_ext, nu_c, nu_c_dot] -> [nu, eta]
+%
+% Features:
+%   - Signal Logging (logsout): All key signals are logged directly on signal
+%     lines (no bulky Signal_Logging subsystem).
+%   - Observer-Ready Feedback Corridor: State outputs (nu, eta) pass through
+%     dedicated Feedback Goto tags on the right of BlueROV2_Model so you can
+%     easily insert a state observer between BlueROV2_Model and Controller/Guidance.
+%   - Standalone Runnable: PreLoadFcn & InitFcn automatically locate and run
+%     init_SIMblueROV2.m when you open and run SIMblueROV2_System.slx directly.
 %
 % Usage:
 %   build_SIMblueROV2_top();             % Build full runnable model & open
 %   build_SIMblueROV2_top(false, true);  % Build full model without opening GUI
-%   build_SIMblueROV2_top(true, false);  % Build interface-only stub skeleton
 
 if nargin < 1, openModel = true; end
 if nargin < 2, populateInternals = true; end
@@ -26,7 +33,6 @@ addpath(fullfile(thisDir, 'builders'));
 modelName = 'SIMblueROV2_System';
 modelFile = fullfile(thisDir, [modelName '.slx']);
 
-% Initialize parameters in base workspace
 init_SIMblueROV2();
 
 if bdIsLoaded(modelName)
@@ -36,46 +42,32 @@ end
 new_system(modelName);
 
 % ------------------------------------------------------------------------------
-% 1. SOLVER & MODEL CONFIGURATION (Matches rk4(..., h=0.05) in SIMblueROV2.m)
+% 1. SOLVER, SIGNAL LOGGING (logsout) & STANDALONE AUTO-INIT CALLBACKS
 % ------------------------------------------------------------------------------
-set_param(modelName, ...
-    'SolverType', 'Fixed-step', ...
-    'Solver', 'ode4', ...
-    'FixedStep', 'simParams.h', ...
-    'EnableMultiTasking', 'off', ...
-    'StartTime', '0', ...
-    'StopTime', 'simParams.T_final', ...
-    'PreLoadFcn', 'init_SIMblueROV2;', ...
-    'SaveTime', 'on', ...
-    'TimeSaveName', 'tout', ...
-    'SaveOutput', 'off');
+slx_configureAutoInit(modelName, 'simParams.T_final');
 
 % ------------------------------------------------------------------------------
-% 2. CREATE THE 5 TOP-LEVEL SUBSYSTEMS
+% 2. CREATE THE 4 TOP-LEVEL MODULES (Clean Forward Chain + Environment Row)
 % ------------------------------------------------------------------------------
 guidPath  = [modelName '/Guidance'];
 ctrlPath  = [modelName '/Controller'];
-envPath   = [modelName '/Environment'];
 plantPath = [modelName '/BlueROV2_Model'];
-logPath   = [modelName '/Signal_Logging'];
+envPath   = [modelName '/Environment'];
 
 add_block('simulink/Ports & Subsystems/Subsystem', guidPath, ...
-    'Position', [60 70 250 250], 'BackgroundColor', 'lightBlue');
+    'Position', [120 90 315 280], 'BackgroundColor', 'lightBlue');
 add_block('simulink/Ports & Subsystems/Subsystem', ctrlPath, ...
-    'Position', [340 60 555 280], 'BackgroundColor', 'green');
-add_block('simulink/Ports & Subsystems/Subsystem', envPath, ...
-    'Position', [340 365 555 525], 'BackgroundColor', 'cyan');
+    'Position', [480 80 700 310], 'BackgroundColor', 'green');
 add_block('simulink/Ports & Subsystems/Subsystem', plantPath, ...
-    'Position', [730 165 950 365], 'BackgroundColor', 'gray');
-add_block('simulink/Ports & Subsystems/Subsystem', logPath, ...
-    'Position', [1060 55 1255 465], 'BackgroundColor', 'white');
+    'Position', [900 110 1120 310], 'BackgroundColor', 'gray');
+add_block('simulink/Ports & Subsystems/Subsystem', envPath, ...
+    'Position', [520 430 755 595], 'BackgroundColor', 'cyan');
 
 if populateInternals
     populate_Guidance(guidPath);
     populate_Controller(ctrlPath);
     populate_Environment(envPath);
     populate_BlueROV2_Model(plantPath);
-    populate_Signal_Logging(logPath);
 else
     createStubPorts(guidPath, ...
         {{'eta','6'}}, ...
@@ -101,62 +93,130 @@ else
         {{'tau_ext','6'},{'nu_c','6'},{'nu_c_dot','6'}}, ...
         {{'nu','6','simParams.plant.nu0','0'}, ...
          {'eta','6','simParams.plant.eta0','0'}});
-    populate_Signal_Logging(logPath);
 end
 
 % ------------------------------------------------------------------------------
-% 3. TOTAL EXTERNAL WRENCH SUMMATION (tau_ext = tau_ctrl + tau_wave1 + tau_wave2)
+% 3. EXTERNAL WRENCH SUMMATION (tau_ext = tau_ctrl + tau_wave1 + tau_wave2)
 % ------------------------------------------------------------------------------
 add_block('simulink/Math Operations/Sum', [modelName '/Sum_Tau_Ext'], ...
-    'Position', [635 160 665 240], ...
+    'Position', [795 100 825 190], ...
     'IconShape', 'rectangular', ...
     'Inputs', '+++');
 
 % ------------------------------------------------------------------------------
-% 4. TOP-LEVEL SIGNAL WIRING & LABELS
+% 4. CLEAN FEEDBACK BUS TAGS (Observer-Friendly, Zero Crossing Clutter)
+% ------------------------------------------------------------------------------
+% State feedback outputs (insert an Observer right before Goto_nu / Goto_eta!)
+add_block('simulink/Signal Routing/Goto', [modelName '/Goto_nu'], ...
+    'GotoTag', 'nu_fb', 'Position', [1210 148 1280 172], 'BackgroundColor', 'lightBlue');
+add_block('simulink/Signal Routing/Goto', [modelName '/Goto_eta'], ...
+    'GotoTag', 'eta_fb', 'Position', [1210 248 1280 272], 'BackgroundColor', 'lightBlue');
+add_block('simulink/Signal Routing/Goto', [modelName '/Goto_nu_c'], ...
+    'GotoTag', 'nu_c_fb', 'Position', [825 438 895 462], 'BackgroundColor', 'cyan');
+
+% Local From tags next to Guidance, Controller, Environment
+add_block('simulink/Signal Routing/From', [modelName '/From_eta_Guid'], ...
+    'GotoTag', 'eta_fb', 'Position', [20 173 90 197], 'BackgroundColor', 'lightBlue');
+
+add_block('simulink/Signal Routing/From', [modelName '/From_nu_Ctrl'], ...
+    'GotoTag', 'nu_fb', 'Position', [375 218 445 242], 'BackgroundColor', 'lightBlue');
+add_block('simulink/Signal Routing/From', [modelName '/From_eta_Ctrl'], ...
+    'GotoTag', 'eta_fb', 'Position', [375 253 445 277], 'BackgroundColor', 'lightBlue');
+add_block('simulink/Signal Routing/From', [modelName '/From_nuc_Ctrl'], ...
+    'GotoTag', 'nu_c_fb', 'Position', [375 288 445 312], 'BackgroundColor', 'cyan');
+
+add_block('simulink/Signal Routing/From', [modelName '/From_eta_Env'], ...
+    'GotoTag', 'eta_fb', 'Position', [415 460 485 484], 'BackgroundColor', 'lightBlue');
+add_block('simulink/Signal Routing/From', [modelName '/From_nu_Env'], ...
+    'GotoTag', 'nu_fb', 'Position', [415 540 485 564], 'BackgroundColor', 'lightBlue');
+
+% Neat terminators for diagnostic-only logged outputs (no unconnected warnings)
+add_block('simulink/Sinks/Terminator', [modelName '/Term_ye'], ...
+    'Position', [355 250 375 270]);
+add_block('simulink/Sinks/Terminator', [modelName '/Term_tau_cmd'], ...
+    'Position', [740 160 760 180]);
+add_block('simulink/Sinks/Terminator', [modelName '/Term_rpm_cmd'], ...
+    'Position', [740 218 760 238]);
+add_block('simulink/Sinks/Terminator', [modelName '/Term_rpm'], ...
+    'Position', [740 276 760 296]);
+
+% ------------------------------------------------------------------------------
+% 5. SIGNAL WIRING & NATIVE SIGNAL LINE LOGGING (logsout)
 % ------------------------------------------------------------------------------
 % Guidance -> Controller
 connectNamed(modelName, 'Guidance/1', 'Controller/1', 'z_d');
 connectNamed(modelName, 'Guidance/2', 'Controller/2', 'zdot_d');
 connectNamed(modelName, 'Guidance/3', 'Controller/3', 'psi_d');
 connectNamed(modelName, 'Guidance/4', 'Controller/4', 'r_d');
+connectNamed(modelName, 'Guidance/5', 'Term_ye/1',    'y_e');
 
-% Controller + Environment Waves -> Sum_Tau_Ext -> BlueROV2_Model
-connectNamed(modelName, 'Controller/1',  'Sum_Tau_Ext/1', 'tau_ctrl');
-connectNamed(modelName, 'Environment/3', 'Sum_Tau_Ext/2', 'tau_wave1');
-connectNamed(modelName, 'Environment/4', 'Sum_Tau_Ext/3', 'tau_wave2');
-connectNamed(modelName, 'Sum_Tau_Ext/1', 'BlueROV2_Model/1', 'tau_ext');
+% Controller -> Sum_Tau_Ext & diagnostic terminators
+connectNamed(modelName, 'Controller/1', 'Sum_Tau_Ext/1',  'tau_ctrl');
+connectNamed(modelName, 'Controller/2', 'Term_tau_cmd/1', 'tau_cmd');
+connectNamed(modelName, 'Controller/3', 'Term_rpm_cmd/1', 'rpm_cmd');
+connectNamed(modelName, 'Controller/4', 'Term_rpm/1',     'rpm');
 
-% Environment Current -> BlueROV2_Model & Controller
+% Environment -> BlueROV2_Model & Sum_Tau_Ext
 connectNamed(modelName, 'Environment/1', 'BlueROV2_Model/2', 'nu_c');
+add_line(modelName,     'Environment/1', 'Goto_nu_c/1',      'autorouting', 'on');
 connectNamed(modelName, 'Environment/2', 'BlueROV2_Model/3', 'nu_c_dot');
-add_line(modelName,     'Environment/1', 'Controller/7', 'autorouting', 'on');
+connectNamed(modelName, 'Environment/3', 'Sum_Tau_Ext/2',    'tau_wave1');
+connectNamed(modelName, 'Environment/4', 'Sum_Tau_Ext/3',    'tau_wave2');
 
-% BlueROV2_Model State Feedback (nu, eta) -> Guidance, Controller, Environment
-connectNamed(modelName, 'BlueROV2_Model/1', 'Controller/5',  'nu');
-add_line(modelName,     'BlueROV2_Model/1', 'Environment/2', 'autorouting', 'on');
+% Sum_Tau_Ext -> BlueROV2_Model -> Feedback Goto tags
+connectNamed(modelName, 'Sum_Tau_Ext/1',    'BlueROV2_Model/1', 'tau_ext');
+connectNamed(modelName, 'BlueROV2_Model/1', 'Goto_nu/1',        'nu');
+connectNamed(modelName, 'BlueROV2_Model/2', 'Goto_eta/1',       'eta');
 
-connectNamed(modelName, 'BlueROV2_Model/2', 'Guidance/1',    'eta');
-add_line(modelName,     'BlueROV2_Model/2', 'Controller/6',  'autorouting', 'on');
-add_line(modelName,     'BlueROV2_Model/2', 'Environment/1', 'autorouting', 'on');
+% From tags -> Guidance, Controller, Environment
+add_line(modelName, 'From_eta_Guid/1', 'Guidance/1',    'autorouting', 'on');
+add_line(modelName, 'From_nu_Ctrl/1',  'Controller/5',  'autorouting', 'on');
+add_line(modelName, 'From_eta_Ctrl/1', 'Controller/6',  'autorouting', 'on');
+add_line(modelName, 'From_nuc_Ctrl/1', 'Controller/7',  'autorouting', 'on');
+add_line(modelName, 'From_eta_Env/1',  'Environment/1', 'autorouting', 'on');
+add_line(modelName, 'From_nu_Env/1',   'Environment/2', 'autorouting', 'on');
 
-% Signal Logging (10 signals -> 45-col simdata_slx)
-add_line(modelName, 'Guidance/1',       'Signal_Logging/1',  'autorouting', 'on'); % z_d
-add_line(modelName, 'Guidance/3',       'Signal_Logging/2',  'autorouting', 'on'); % psi_d
-add_line(modelName, 'Guidance/5',       'Signal_Logging/3',  'autorouting', 'on'); % y_e
-add_line(modelName, 'BlueROV2_Model/1', 'Signal_Logging/4',  'autorouting', 'on'); % nu (6)
-add_line(modelName, 'BlueROV2_Model/2', 'Signal_Logging/5',  'autorouting', 'on'); % eta (6)
-add_line(modelName, 'Controller/2',     'Signal_Logging/6',  'autorouting', 'on'); % tau_cmd (6)
-add_line(modelName, 'Environment/3',    'Signal_Logging/7',  'autorouting', 'on'); % tau_wave1 (6)
-add_line(modelName, 'Environment/4',    'Signal_Logging/8',  'autorouting', 'on'); % tau_wave2 (6)
-add_line(modelName, 'Controller/3',     'Signal_Logging/9',  'autorouting', 'on'); % rpm_cmd (6)
-add_line(modelName, 'Controller/4',     'Signal_Logging/10', 'autorouting', 'on'); % rpm (6)
+% Enable native Simulink Signal Logging (logsout) on all 13 signals
+slx_logPort(guidPath,  1, 'z_d');
+slx_logPort(guidPath,  2, 'zdot_d');
+slx_logPort(guidPath,  3, 'psi_d');
+slx_logPort(guidPath,  4, 'r_d');
+slx_logPort(guidPath,  5, 'y_e');
+
+slx_logPort(ctrlPath,  1, 'tau_ctrl');
+slx_logPort(ctrlPath,  2, 'tau_cmd');
+slx_logPort(ctrlPath,  3, 'rpm_cmd');
+slx_logPort(ctrlPath,  4, 'rpm');
+
+slx_logPort(envPath,   1, 'nu_c');
+slx_logPort(envPath,   3, 'tau_wave1');
+slx_logPort(envPath,   4, 'tau_wave2');
+
+slx_logPort(plantPath, 1, 'nu');
+slx_logPort(plantPath, 2, 'eta');
 
 % ------------------------------------------------------------------------------
-% 5. SAVE MODEL
+% 6. TOP-LEVEL ANNOTATIONS (Architecture, Auto-Init & Observer Insertion Guide)
+% ------------------------------------------------------------------------------
+slx_addAnnotation(modelName, ...
+    sprintf(['BlueROV2 纯 Simulink 闭环仿真系统 (SIMblueROV2_System, 对应 CRAFT/ROV/SIMblueROV2.m)\n' ...
+             '• 求解器: Fixed-step ode4 (RK4), 步长 h = 0.05 s, 时长 T = 250 s\n' ...
+             '• 自动初始化: 打开并点击 Run 即可运行 (PreLoadFcn/InitFcn 自动加载 init_SIMblueROV2.m -> simParams)\n' ...
+             '• 信号记录: 已通过原生 Signal Logging 记录全部 14 路核心信号至 logsout (可在 Simulation Data Inspector 查看)']), ...
+    [20 -35], 'white');
+
+slx_addAnnotation(modelName, ...
+    sprintf(['[状态观测器预留接入点]\n' ...
+             '后续加入观测器时，只需在\n' ...
+             'BlueROV2_Model 输出 (nu, eta) 与\n' ...
+             'Goto_nu / Goto_eta 之间串联观测器即可']), ...
+    [1140 315], 'yellow');
+
+% ------------------------------------------------------------------------------
+% 7. SAVE MODEL
 % ------------------------------------------------------------------------------
 save_system(modelName, modelFile);
-modeStr = 'FULL PURE-SIMULINK';
+modeStr = 'FULL 4-MODULE PURE-SIMULINK';
 if ~populateInternals, modeStr = 'STUB SKELETON'; end
 fprintf('[build_SIMblueROV2_top] Saved (%s): %s\n', modeStr, modelFile);
 

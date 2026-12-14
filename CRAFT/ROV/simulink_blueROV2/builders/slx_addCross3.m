@@ -60,4 +60,8 @@ add_line(subPath, 'b_231/1', 'Prod2/2', 'autorouting', 'on');
 add_line(subPath, 'Prod1/1', 'Diff/1', 'autorouting', 'on');
 add_line(subPath, 'Prod2/1', 'Diff/2', 'autorouting', 'on');
 add_line(subPath, 'Diff/1',  'c/1',    'autorouting', 'on');
+
+slx_addAnnotation(subPath, ...
+    sprintf('【3级数学子模块】三维向量叉乘 (Vector Cross Product)\n公式: c = a × b = [a2·b3 - a3·b2; a3·b1 - a1·b3; a1·b2 - a2·b1]'), ...
+    [20 -55], 'lightBlue');
 end

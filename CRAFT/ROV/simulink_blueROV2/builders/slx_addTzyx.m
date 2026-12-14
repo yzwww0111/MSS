@@ -84,4 +84,8 @@ for k = 1:9
 end
 add_line(subPath, 'Mux_T/1', 'Reshape_T/1');
 add_line(subPath, 'Reshape_T/1', 'T/1');
+
+slx_addAnnotation(subPath, ...
+    sprintf('【3级数学子模块】欧拉角速率变换矩阵 (Euler Rate Matrix, Tzyx)\n公式: T(φ,θ) = [1, sinφ·tanθ, cosφ·tanθ; 0, cosφ, -sinφ; 0, sinφ/cosθ, cosφ/cosθ]'), ...
+    [20 -55], 'lightBlue');
 end

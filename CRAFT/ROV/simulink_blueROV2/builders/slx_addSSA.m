@@ -26,4 +26,8 @@ add_line(subPath, 'AddPi/1',  'Mod2Pi/1', 'autorouting', 'on');
 add_line(subPath, 'TwoPi/1',  'Mod2Pi/2', 'autorouting', 'on');
 add_line(subPath, 'Mod2Pi/1', 'SubPi/1',  'autorouting', 'on');
 add_line(subPath, 'SubPi/1',  'y/1',      'autorouting', 'on');
+
+slx_addAnnotation(subPath, ...
+    sprintf('【3级数学子模块】最小有符号角 (Smallest Signed Angle, ssa)\n公式: y = mod(u + π, 2π) - π  ∈ [-π, π)'), ...
+    [20 -50], 'lightBlue');
 end

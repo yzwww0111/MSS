@@ -1,23 +1,33 @@
-function populate_Guidance(subPath)
-% populate_Guidance  Populate a pure-Simulink Guidance subsystem matching:
-%   - depthReference (trapezoidal depth setpoint z_d, zdot_d)
-%   - ALOSpsi.m      (adaptive LOS waypoint switching + crab angle estimator)
-%   - LOSobserver.m  (2nd-order critically damped heading observer + rate sat)
+function populate_Guidance(subPath, targetL2)
+% populate_Guidance  Populate the Level-1 Guidance subsystem (or a single Level-2
+% sub-module when targetL2 is provided) using pure Simulink library blocks.
 %
-% Reserved Interfaces:
-%   Input  1: eta    (6)  [N, E, D, phi, theta, psi]'
-%   Output 1: z_d    (1)  Desired depth (m)
-%   Output 2: zdot_d (1)  Desired depth rate (m/s)
-%   Output 3: psi_d  (1)  Filtered desired heading (rad)
-%   Output 4: r_d    (1)  Filtered desired yaw rate (rad/s)
-%   Output 5: y_e    (1)  Cross-track error (m)
+% Theoretical Level-2 Classification:
+%   1. Depth_Reference : Trapezoidal depth profile z_d(t), zdot_d(t)
+%   2. ALOS_Guidance   : Adaptive Line-of-Sight path following (Fossen 2023)
+%   3. LOS_Observer    : 2nd-order critically damped heading filter + rate sat
 %
-% Pure Simulink blocks only (zero MATLAB Function wrappers). Ts = 0.05 s.
+% Usage:
+%   populate_Guidance(subPath)                      % Full Level-1 Guidance
+%   populate_Guidance(subPath, 'Depth_Reference')   % Single Level-2 block
+%   populate_Guidance(subPath, 'ALOS_Guidance')     % Single Level-2 block
+%   populate_Guidance(subPath, 'LOS_Observer')      % Single Level-2 block
+
+if nargin >= 2 && ~isempty(targetL2)
+    switch targetL2
+        case 'Depth_Reference', buildDepthReference(subPath);
+        case 'ALOS_Guidance',   buildALOS(subPath);
+        case 'LOS_Observer',    buildLOSObserver(subPath);
+        otherwise
+            error('populate_Guidance:UnknownL2', 'Unknown Level-2 module: %s', targetL2);
+    end
+    return;
+end
 
 slx_clearSubsystem(subPath);
 
 % ------------------------------------------------------------------------------
-% TOP-LEVEL PORTS OF GUIDANCE
+% TOP-LEVEL PORTS OF GUIDANCE (Ts = 0.05 s)
 % ------------------------------------------------------------------------------
 add_block('simulink/Ports & Subsystems/In1', [subPath '/eta'], ...
     'Port', '1', 'PortDimensions', '6', 'SampleTime', '-1', ...
@@ -27,304 +37,338 @@ add_block('simulink/Discrete/Zero-Order Hold', [subPath '/ZOH_eta'], ...
     'Position', [95 215 130 245]);
 
 add_block('simulink/Ports & Subsystems/Out1', [subPath '/z_d'], ...
-    'Port', '1', 'PortDimensions', '1', 'Position', [700 43 730 57]);
+    'Port', '1', 'PortDimensions', '1', 'Position', [710 48 740 62]);
 add_block('simulink/Ports & Subsystems/Out1', [subPath '/zdot_d'], ...
-    'Port', '2', 'PortDimensions', '1', 'Position', [700 103 730 117]);
+    'Port', '2', 'PortDimensions', '1', 'Position', [710 103 740 117]);
 add_block('simulink/Ports & Subsystems/Out1', [subPath '/psi_d'], ...
-    'Port', '3', 'PortDimensions', '1', 'Position', [700 203 730 217]);
+    'Port', '3', 'PortDimensions', '1', 'Position', [710 198 740 212]);
 add_block('simulink/Ports & Subsystems/Out1', [subPath '/r_d'], ...
-    'Port', '4', 'PortDimensions', '1', 'Position', [700 263 730 277]);
+    'Port', '4', 'PortDimensions', '1', 'Position', [710 253 740 267]);
 add_block('simulink/Ports & Subsystems/Out1', [subPath '/y_e'], ...
-    'Port', '5', 'PortDimensions', '1', 'Position', [700 323 730 337]);
+    'Port', '5', 'PortDimensions', '1', 'Position', [710 313 740 327]);
 
 % ------------------------------------------------------------------------------
-% 1. DEPTH REFERENCE (Trapezoidal profile lookup at discrete Ts = 0.05s)
+% LEVEL-2 SUBSYSTEMS
 % ------------------------------------------------------------------------------
-add_block('simulink/Sources/Digital Clock', [subPath '/Clock_Guid'], ...
-    'SampleTime', 'simParams.guid.Ts', 'Position', [195 65 255 95]);
+depthPath = [subPath '/Depth_Reference'];
+add_block('simulink/Ports & Subsystems/Subsystem', depthPath, ...
+    'Position', [210 35 400 130], 'BackgroundColor', 'lightBlue');
+buildDepthReference(depthPath);
 
-add_block('simulink/Lookup Tables/1-D Lookup Table', [subPath '/LUT_z_d'], ...
+alosPath = [subPath '/ALOS_Guidance'];
+add_block('simulink/Ports & Subsystems/Subsystem', alosPath, ...
+    'Position', [210 180 400 295], 'BackgroundColor', 'lightBlue');
+buildALOS(alosPath);
+
+obsPath = [subPath '/LOS_Observer'];
+add_block('simulink/Ports & Subsystems/Subsystem', obsPath, ...
+    'Position', [475 180 645 275], 'BackgroundColor', 'lightBlue');
+buildLOSObserver(obsPath);
+
+% Wiring
+add_line(subPath, 'eta/1',             'ZOH_eta/1');
+add_line(subPath, 'ZOH_eta/1',         'ALOS_Guidance/1', 'autorouting', 'on');
+add_line(subPath, 'Depth_Reference/1', 'z_d/1',           'autorouting', 'on');
+add_line(subPath, 'Depth_Reference/2', 'zdot_d/1',        'autorouting', 'on');
+add_line(subPath, 'ALOS_Guidance/1',   'LOS_Observer/1',  'autorouting', 'on');
+add_line(subPath, 'ALOS_Guidance/2',   'y_e/1',           'autorouting', 'on');
+add_line(subPath, 'LOS_Observer/1',    'psi_d/1',         'autorouting', 'on');
+add_line(subPath, 'LOS_Observer/2',    'r_d/1',           'autorouting', 'on');
+
+slx_addAnnotation(subPath, ...
+    sprintf(['【1级模块】制导系统 (Guidance, Ts = 0.05 s)\n' ...
+             '  L2-1 Depth_Reference : 梯形平滑深度轨迹 z_d(t), zdot_d(t)\n' ...
+             '  L2-2 ALOS_Guidance   : 自适应视线航路点制导 ψ_ref = π_h - β̂ - atan(y_e/Δ_h)\n' ...
+             '  L2-3 LOS_Observer    : 二阶临界阻尼LOS观测器 ψ̈_d + 2ω_n·ψ̇_d + ω_n²·ssa(ψ_d - ψ_ref) = 0']), ...
+    [25 -85], 'lightBlue');
+end
+
+% ==============================================================================
+% LEVEL-2 (1/3): Depth_Reference
+% ==============================================================================
+function buildDepthReference(p)
+slx_clearSubsystem(p);
+
+add_block('simulink/Sources/Digital Clock', [p '/Clock_Guid'], ...
+    'SampleTime', 'simParams.guid.Ts', 'Position', [40 65 100 95]);
+
+add_block('simulink/Lookup Tables/1-D Lookup Table', [p '/LUT_z_d'], ...
     'BreakpointsForDimension1', 'simParams.guid.t_ref', ...
     'Table', 'simParams.guid.z_d', ...
     'InterpMethod', 'Linear point-slope', ...
     'ExtrapMethod', 'Clip', ...
-    'Position', [340 25 430 75]);
+    'Position', [185 25 275 75]);
 
-add_block('simulink/Lookup Tables/1-D Lookup Table', [subPath '/LUT_zdot_d'], ...
+add_block('simulink/Lookup Tables/1-D Lookup Table', [p '/LUT_zdot_d'], ...
     'BreakpointsForDimension1', 'simParams.guid.t_ref', ...
     'Table', 'simParams.guid.zdot_d', ...
     'InterpMethod', 'Linear point-slope', ...
     'ExtrapMethod', 'Clip', ...
-    'Position', [340 85 430 135]);
+    'Position', [185 95 275 145]);
 
-add_line(subPath, 'Clock_Guid/1', 'LUT_z_d/1',    'autorouting', 'on');
-add_line(subPath, 'Clock_Guid/1', 'LUT_zdot_d/1', 'autorouting', 'on');
-add_line(subPath, 'LUT_z_d/1',    'z_d/1',        'autorouting', 'on');
-add_line(subPath, 'LUT_zdot_d/1', 'zdot_d/1',     'autorouting', 'on');
+add_block('simulink/Ports & Subsystems/Out1', [p '/z_d'], ...
+    'Port', '1', 'PortDimensions', '1', 'Position', [345 43 375 57]);
+add_block('simulink/Ports & Subsystems/Out1', [p '/zdot_d'], ...
+    'Port', '2', 'PortDimensions', '1', 'Position', [345 113 375 127]);
 
-% ------------------------------------------------------------------------------
-% 2. ALOS WAYPOINT GUIDANCE SUBSYSTEM (Bit-exact match to GNC/ALOSpsi.m)
-% ------------------------------------------------------------------------------
-alosPath = [subPath '/ALOS_Guidance'];
-add_block('simulink/Ports & Subsystems/Subsystem', alosPath, ...
-    'Position', [200 185 390 295], 'BackgroundColor', 'lightBlue');
-buildALOS(alosPath);
+add_line(p, 'Clock_Guid/1', 'LUT_z_d/1',    'autorouting', 'on');
+add_line(p, 'Clock_Guid/1', 'LUT_zdot_d/1', 'autorouting', 'on');
+add_line(p, 'LUT_z_d/1',    'z_d/1');
+add_line(p, 'LUT_zdot_d/1', 'zdot_d/1');
 
-% ------------------------------------------------------------------------------
-% 3. LOS OBSERVER SUBSYSTEM (Bit-exact match to GNC/LOSobserver.m + sat)
-% ------------------------------------------------------------------------------
-obsPath = [subPath '/LOS_Observer'];
-add_block('simulink/Ports & Subsystems/Subsystem', obsPath, ...
-    'Position', [465 185 635 285], 'BackgroundColor', 'lightBlue');
-buildLOSObserver(obsPath);
-
-% Connect Guidance internals
-add_line(subPath, 'eta/1',           'ZOH_eta/1');
-add_line(subPath, 'ZOH_eta/1',       'ALOS_Guidance/1', 'autorouting', 'on');
-add_line(subPath, 'ALOS_Guidance/1', 'LOS_Observer/1',  'autorouting', 'on'); % psi_ref
-add_line(subPath, 'ALOS_Guidance/2', 'y_e/1',           'autorouting', 'on'); % y_e
-add_line(subPath, 'LOS_Observer/1',  'psi_d/1',         'autorouting', 'on'); % psi_d
-add_line(subPath, 'LOS_Observer/2',  'r_d/1',           'autorouting', 'on'); % r_d
-
+slx_addAnnotation(p, ...
+    sprintf(['【2级子模块】深度参考轨迹 (Depth_Reference)\n' ...
+             '公式: 对分段深度指令 [1.4, 1.4, 6.0, 6.0, 2.3] m 在 t = [0, 20, 105, 150, 220] s\n' ...
+             '      施加梯形速度过渡 (blendTime = 6 s)，积分得到平滑期望深度 z_d(t) 与速率 zdot_d(t)']), ...
+    [20 -70], 'white');
 end
 
 % ==============================================================================
-% SUB-BUILDER: ALOS_Guidance (GNC/ALOSpsi.m)
+% LEVEL-2 (2/3): ALOS_Guidance (Matrix Rotation + Native Discrete-Time Integrator + hypot)
 % ==============================================================================
 function buildALOS(p)
 slx_clearSubsystem(p);
 
 add_block('simulink/Ports & Subsystems/In1', [p '/eta'], ...
-    'Port', '1', 'PortDimensions', '6', 'Position', [20 123 50 137]);
+    'Port', '1', 'PortDimensions', '6', 'Position', [20 113 50 127]);
 add_block('simulink/Ports & Subsystems/Out1', [p '/psi_ref'], ...
-    'Port', '1', 'PortDimensions', '1', 'Position', [960 153 990 167]);
+    'Port', '1', 'PortDimensions', '1', 'Position', [960 113 990 127]);
 add_block('simulink/Ports & Subsystems/Out1', [p '/y_e'], ...
-    'Port', '2', 'PortDimensions', '1', 'Position', [960 253 990 267]);
+    'Port', '2', 'PortDimensions', '1', 'Position', [960 223 990 237]);
 
-% Extract North-East position [x; y] = eta(1:2)
+% Extract NE position [x; y] = eta(1:2)
 add_block('simulink/Signal Routing/Selector', [p '/Sel_NE'], ...
     'NumberOfDimensions', '1', 'IndexMode', 'One-based', ...
     'InputPortWidth', '6', 'IndexOptions', 'Index vector (dialog)', ...
-    'Indices', '[1 2]', 'Position', [85 111 125 149]);
+    'Indices', '[1 2]', 'Position', [85 101 125 139]);
 
 % Waypoint segment lookup: seg_table [4 x nWpt] = [xk; yk; pi_h; d]
 add_block('simulink/Sources/Constant', [p '/SegTable'], ...
     'Value', 'simParams.guid.seg_table', 'VectorParams1D', 'off', ...
-    'Position', [85 265 185 295]);
+    'Position', [75 245 175 275]);
 add_block('simulink/Discrete/Unit Delay', [p '/State_k'], ...
     'InitialCondition', '1', 'SampleTime', 'simParams.guid.Ts', ...
-    'Position', [130 340 165 370]);
+    'Position', [120 320 155 350]);
 add_block('simulink/Signal Routing/Selector', [p '/Sel_Seg'], ...
     'NumberOfDimensions', '2', 'IndexMode', 'One-based', ...
     'IndexOptionArray', {'Select all', 'Index vector (port)'}, ...
     'IndexParamArray', {'1', '1'}, ...
     'OutputSizeArray', {'1', '1'}, ...
-    'Position', [235 270 285 330]);
+    'Position', [225 250 275 310]);
 add_block('simulink/Math Operations/Reshape', [p '/Seg_1D'], ...
-    'OutputDimensionality', '1-D array', 'Position', [315 285 355 315]);
+    'OutputDimensionality', '1-D array', 'Position', [305 265 345 295]);
 add_block('simulink/Signal Routing/Demux', [p '/Demux_Seg'], ...
-    'Outputs', '[2 1 1]', 'Position', [385 240 390 360]); % [xk;yk], pi_h, d
+    'Outputs', '[2 1 1]', 'Position', [375 220 380 340]); % [xk;yk], pi_h, d
 
-% Relative position [dx; dy] = [x; y] - [xk; yk]
+% Relative position delta_p = [x - xk; y - yk]
 add_block('simulink/Math Operations/Sum', [p '/PosErr'], ...
-    'IconShape', 'rectangular', 'Inputs', '+-', ...
-    'Position', [450 120 480 165]);
-add_block('simulink/Signal Routing/Demux', [p '/Demux_dxy'], ...
-    'Outputs', '2', 'Position', [510 115 515 170]);
+    'IconShape', 'rectangular', 'Inputs', '+-', 'Position', [435 110 465 150]);
 
-% Rotation by pi_h -> along-track x_e and cross-track y_e
-add_block('simulink/Math Operations/Trigonometric Function', [p '/sc_pih'], ...
-    'Operator', 'sincos', 'Position', [450 280 485 320]);
+% Level-3 Matrix 2D path-frame rotation: [x_e; y_e] = R2(pi_h)' * [dx; dy]
+rot2Path = [p '/PathFrame_Rotation_2D'];
+add_block('simulink/Ports & Subsystems/Subsystem', rot2Path, ...
+    'Position', [510 115 620 175], 'BackgroundColor', 'lightBlue');
+buildPathRot2D(rot2Path);
 
-% x_e = dx*cos(pi_h) + dy*sin(pi_h)
-add_block('simulink/Math Operations/Product', [p '/dx_c'], 'Inputs', '**', 'Position', [565 70 595 100]);
-add_block('simulink/Math Operations/Product', [p '/dy_s'], 'Inputs', '**', 'Position', [565 115 595 145]);
-add_block('simulink/Math Operations/Sum', [p '/Sum_xe'], 'IconShape', 'rectangular', 'Inputs', '++', 'Position', [635 85 665 130]);
-
-% y_e = -dx*sin(pi_h) + dy*cos(pi_h)
-add_block('simulink/Math Operations/Product', [p '/dx_s'], 'Inputs', '**', 'Position', [565 175 595 205]);
-add_block('simulink/Math Operations/Product', [p '/dy_c'], 'Inputs', '**', 'Position', [565 220 595 250]);
-add_block('simulink/Math Operations/Sum', [p '/Sum_ye'], 'IconShape', 'rectangular', 'Inputs', '-+', 'Position', [635 190 665 235]);
+add_block('simulink/Signal Routing/Demux', [p '/Demux_xeye'], ...
+    'Outputs', '2', 'Position', [655 115 660 175]); % 1=x_e, 2=y_e
 
 % Waypoint switching: k_next = k + double((d - x_e < R_switch) && (k < nWpt))
 add_block('simulink/Math Operations/Sum', [p '/RemDist'], ...
-    'IconShape', 'rectangular', 'Inputs', '+-', 'Position', [705 335 735 375]);
+    'IconShape', 'rectangular', 'Inputs', '+-', 'Position', [705 320 735 360]);
 add_block('simulink/Sources/Constant', [p '/R_switch'], ...
-    'Value', 'simParams.guid.R_switch', 'Position', [690 390 755 414]);
+    'Value', 'simParams.guid.R_switch', 'Position', [690 375 755 399]);
 add_block('simulink/Logic and Bit Operations/Relational Operator', [p '/Cmp_Dist'], ...
-    'Operator', '<', 'Position', [785 347 815 378]);
-
+    'Operator', '<', 'Position', [785 332 815 363]);
 add_block('simulink/Sources/Constant', [p '/nWpt'], ...
-    'Value', 'simParams.guid.nWpt', 'Position', [690 430 755 454]);
+    'Value', 'simParams.guid.nWpt', 'Position', [690 415 755 439]);
 add_block('simulink/Logic and Bit Operations/Relational Operator', [p '/Cmp_k'], ...
-    'Operator', '<', 'Position', [785 415 815 446]);
-
+    'Operator', '<', 'Position', [785 400 815 431]);
 add_block('simulink/Logic and Bit Operations/Logical Operator', [p '/And_Switch'], ...
-    'Operator', 'AND', 'Inputs', '2', 'Position', [845 375 875 415]);
+    'Operator', 'AND', 'Inputs', '2', 'Position', [845 360 875 400]);
 add_block('simulink/Signal Attributes/Data Type Conversion', [p '/Bool2Dbl'], ...
-    'OutDataTypeStr', 'double', 'Position', [900 382 945 408]);
+    'OutDataTypeStr', 'double', 'Position', [900 367 945 393]);
 add_block('simulink/Math Operations/Sum', [p '/Inc_k'], ...
-    'IconShape', 'rectangular', 'Inputs', '++', 'Position', [965 375 995 415]);
+    'IconShape', 'rectangular', 'Inputs', '++', 'Position', [965 360 995 400]);
 
-% Adaptive crab angle estimator:
-%   beta_hat(k+1) = beta_hat(k) + h * gamma_h * Delta_h * y_e / sqrt(Delta_h^2 + y_e^2)
-add_block('simulink/Discrete/Unit Delay', [p '/State_beta'], ...
-    'InitialCondition', '0', 'SampleTime', 'simParams.guid.Ts', ...
-    'Position', [740 280 775 310]);
-add_block('simulink/Math Operations/Math Function', [p '/ye_sq'], ...
-    'Operator', 'square', 'Position', [705 240 735 266]);
-add_block('simulink/Math Operations/Bias', [p '/Add_DeltaSq'], ...
-    'Bias', 'simParams.guid.Delta_h_sq', 'Position', [755 238 800 268]);
-add_block('simulink/Math Operations/Sqrt', [p '/Sqrt_Den'], ...
-    'Position', [820 238 850 268]);
+% Crab angle adaptive law using native library blocks (hypot + Discrete-Time Integrator):
+%   beta_hat_dot = gamma_h * Delta_h * y_e / hypot(Delta_h, y_e)
+add_block('simulink/Sources/Constant', [p '/Delta_h'], ...
+    'Value', 'simParams.guid.Delta_h', 'Position', [690 250 745 275]);
+add_block('simulink/Math Operations/Math Function', [p '/Hypot_Den'], ...
+    'Operator', 'hypot', 'Position', [770 230 810 270]);
 add_block('simulink/Math Operations/Product', [p '/ye_div_den'], ...
-    'Inputs', '*/', 'Position', [870 225 900 260]);
-add_block('simulink/Math Operations/Gain', [p '/Gain_beta'], ...
-    'Gain', 'simParams.guid.Ts * simParams.guid.gamma_h * simParams.guid.Delta_h', ...
-    'Position', [920 227 965 258]);
-add_block('simulink/Math Operations/Sum', [p '/Sum_beta'], ...
-    'IconShape', 'rectangular', 'Inputs', '++', 'Position', [810 295 840 335]);
+    'Inputs', '*/', 'Position', [835 215 865 255]);
+add_block('simulink/Discrete/Discrete-Time Integrator', [p '/Int_beta_hat'], ...
+    'IntegratorMethod', 'Integration: Forward Euler', ...
+    'Gainval', 'simParams.guid.gamma_h * simParams.guid.Delta_h', ...
+    'InitialCondition', '0', ...
+    'SampleTime', 'simParams.guid.Ts', ...
+    'Position', [890 215 930 255]);
 
-% ALOS law: psi_ref = pi_h - beta_hat - atan(y_e / Delta_h)
+% ALOS heading law: psi_ref = pi_h - beta_hat - atan(y_e / Delta_h)
 add_block('simulink/Math Operations/Gain', [p '/Inv_Delta'], ...
-    'Gain', '1 / simParams.guid.Delta_h', 'Position', [715 160 765 190]);
+    'Gain', '1 / simParams.guid.Delta_h', 'Position', [715 140 765 170]);
 add_block('simulink/Math Operations/Trigonometric Function', [p '/Atan_ye'], ...
-    'Operator', 'atan', 'Position', [790 160 825 190]);
+    'Operator', 'atan', 'Position', [790 140 825 170]);
 add_block('simulink/Math Operations/Sum', [p '/Sum_psiref'], ...
-    'IconShape', 'rectangular', 'Inputs', '+--', 'Position', [875 135 905 185]);
+    'IconShape', 'rectangular', 'Inputs', '+--', 'Position', [885 95 915 145]);
 
 % Wiring
-add_line(p, 'eta/1',      'Sel_NE/1');
-add_line(p, 'SegTable/1', 'Sel_Seg/1', 'autorouting', 'on');
-add_line(p, 'State_k/1',  'Sel_Seg/2', 'autorouting', 'on');
-add_line(p, 'Sel_Seg/1',  'Seg_1D/1');
-add_line(p, 'Seg_1D/1',   'Demux_Seg/1');
+add_line(p, 'eta/1',        'Sel_NE/1');
+add_line(p, 'SegTable/1',   'Sel_Seg/1', 'autorouting', 'on');
+add_line(p, 'State_k/1',    'Sel_Seg/2', 'autorouting', 'on');
+add_line(p, 'Sel_Seg/1',    'Seg_1D/1');
+add_line(p, 'Seg_1D/1',     'Demux_Seg/1');
 
-add_line(p, 'Sel_NE/1',    'PosErr/1', 'autorouting', 'on');
-add_line(p, 'Demux_Seg/1', 'PosErr/2', 'autorouting', 'on');
-add_line(p, 'PosErr/1',    'Demux_dxy/1');
-add_line(p, 'Demux_Seg/2', 'sc_pih/1', 'autorouting', 'on');
+add_line(p, 'Sel_NE/1',     'PosErr/1', 'autorouting', 'on');
+add_line(p, 'Demux_Seg/1',  'PosErr/2', 'autorouting', 'on');
+add_line(p, 'PosErr/1',     'PathFrame_Rotation_2D/1', 'autorouting', 'on');
+add_line(p, 'Demux_Seg/2',  'PathFrame_Rotation_2D/2', 'autorouting', 'on');
+add_line(p, 'PathFrame_Rotation_2D/1', 'Demux_xeye/1');
 
-% x_e, y_e
-add_line(p, 'Demux_dxy/1', 'dx_c/1', 'autorouting', 'on');
-add_line(p, 'sc_pih/2',    'dx_c/2', 'autorouting', 'on');
-add_line(p, 'Demux_dxy/2', 'dy_s/1', 'autorouting', 'on');
-add_line(p, 'sc_pih/1',    'dy_s/2', 'autorouting', 'on');
-add_line(p, 'dx_c/1',      'Sum_xe/1', 'autorouting', 'on');
-add_line(p, 'dy_s/1',      'Sum_xe/2', 'autorouting', 'on');
+% Waypoint switching
+add_line(p, 'Demux_Seg/3',  'RemDist/1',    'autorouting', 'on');
+add_line(p, 'Demux_xeye/1', 'RemDist/2',    'autorouting', 'on');
+add_line(p, 'RemDist/1',    'Cmp_Dist/1',   'autorouting', 'on');
+add_line(p, 'R_switch/1',   'Cmp_Dist/2',   'autorouting', 'on');
+add_line(p, 'State_k/1',    'Cmp_k/1',      'autorouting', 'on');
+add_line(p, 'nWpt/1',       'Cmp_k/2',      'autorouting', 'on');
+add_line(p, 'Cmp_Dist/1',   'And_Switch/1', 'autorouting', 'on');
+add_line(p, 'Cmp_k/1',      'And_Switch/2', 'autorouting', 'on');
+add_line(p, 'And_Switch/1', 'Bool2Dbl/1',   'autorouting', 'on');
+add_line(p, 'State_k/1',    'Inc_k/1',      'autorouting', 'on');
+add_line(p, 'Bool2Dbl/1',   'Inc_k/2',      'autorouting', 'on');
+add_line(p, 'Inc_k/1',      'State_k/1',    'autorouting', 'on');
 
-add_line(p, 'Demux_dxy/1', 'dx_s/1', 'autorouting', 'on');
-add_line(p, 'sc_pih/1',    'dx_s/2', 'autorouting', 'on');
-add_line(p, 'Demux_dxy/2', 'dy_c/1', 'autorouting', 'on');
-add_line(p, 'sc_pih/2',    'dy_c/2', 'autorouting', 'on');
-add_line(p, 'dx_s/1',      'Sum_ye/1', 'autorouting', 'on');
-add_line(p, 'dy_c/1',      'Sum_ye/2', 'autorouting', 'on');
+% Adaptive crab angle & ALOS output
+add_line(p, 'Demux_xeye/2', 'Hypot_Den/1',   'autorouting', 'on');
+add_line(p, 'Delta_h/1',    'Hypot_Den/2',   'autorouting', 'on');
+add_line(p, 'Demux_xeye/2', 'ye_div_den/1',  'autorouting', 'on');
+add_line(p, 'Hypot_Den/1',  'ye_div_den/2',  'autorouting', 'on');
+add_line(p, 'ye_div_den/1', 'Int_beta_hat/1','autorouting', 'on');
 
-% Waypoint switching feedback loop
-add_line(p, 'Demux_Seg/3', 'RemDist/1',    'autorouting', 'on'); % d
-add_line(p, 'Sum_xe/1',    'RemDist/2',    'autorouting', 'on'); % x_e
-add_line(p, 'RemDist/1',   'Cmp_Dist/1',   'autorouting', 'on');
-add_line(p, 'R_switch/1',  'Cmp_Dist/2',   'autorouting', 'on');
-add_line(p, 'State_k/1',   'Cmp_k/1',      'autorouting', 'on');
-add_line(p, 'nWpt/1',      'Cmp_k/2',      'autorouting', 'on');
-add_line(p, 'Cmp_Dist/1',  'And_Switch/1', 'autorouting', 'on');
-add_line(p, 'Cmp_k/1',     'And_Switch/2', 'autorouting', 'on');
-add_line(p, 'And_Switch/1','Bool2Dbl/1',   'autorouting', 'on');
-add_line(p, 'State_k/1',   'Inc_k/1',      'autorouting', 'on');
-add_line(p, 'Bool2Dbl/1',  'Inc_k/2',      'autorouting', 'on');
-add_line(p, 'Inc_k/1',     'State_k/1',    'autorouting', 'on');
+add_line(p, 'Demux_xeye/2', 'Inv_Delta/1',   'autorouting', 'on');
+add_line(p, 'Inv_Delta/1',  'Atan_ye/1',     'autorouting', 'on');
+add_line(p, 'Demux_Seg/2',  'Sum_psiref/1',  'autorouting', 'on');
+add_line(p, 'Int_beta_hat/1','Sum_psiref/2', 'autorouting', 'on');
+add_line(p, 'Atan_ye/1',    'Sum_psiref/3',  'autorouting', 'on');
+add_line(p, 'Sum_psiref/1', 'psi_ref/1',     'autorouting', 'on');
+add_line(p, 'Demux_xeye/2', 'y_e/1',         'autorouting', 'on');
 
-% Beta_hat feedback loop
-add_line(p, 'Sum_ye/1',      'ye_sq/1',      'autorouting', 'on');
-add_line(p, 'ye_sq/1',       'Add_DeltaSq/1','autorouting', 'on');
-add_line(p, 'Add_DeltaSq/1', 'Sqrt_Den/1',   'autorouting', 'on');
-add_line(p, 'Sum_ye/1',      'ye_div_den/1', 'autorouting', 'on');
-add_line(p, 'Sqrt_Den/1',    'ye_div_den/2', 'autorouting', 'on');
-add_line(p, 'ye_div_den/1',  'Gain_beta/1',  'autorouting', 'on');
-add_line(p, 'State_beta/1',  'Sum_beta/1',   'autorouting', 'on');
-add_line(p, 'Gain_beta/1',   'Sum_beta/2',   'autorouting', 'on');
-add_line(p, 'Sum_beta/1',    'State_beta/1', 'autorouting', 'on');
-
-% Outputs psi_ref & y_e
-add_line(p, 'Sum_ye/1',    'Inv_Delta/1',   'autorouting', 'on');
-add_line(p, 'Inv_Delta/1', 'Atan_ye/1',     'autorouting', 'on');
-add_line(p, 'Demux_Seg/2', 'Sum_psiref/1',  'autorouting', 'on'); % pi_h
-add_line(p, 'State_beta/1','Sum_psiref/2',  'autorouting', 'on'); % beta_hat
-add_line(p, 'Atan_ye/1',   'Sum_psiref/3',  'autorouting', 'on'); % atan(y_e/Delta_h)
-add_line(p, 'Sum_psiref/1','psi_ref/1',     'autorouting', 'on');
-add_line(p, 'Sum_ye/1',    'y_e/1',         'autorouting', 'on');
+slx_addAnnotation(p, ...
+    sprintf(['【2级子模块】自适应视线制导律 (ALOS_Guidance, Fossen 2023)\n' ...
+             '公式:\n' ...
+             '  [x_e; y_e] = R₂(π_h)^T · [N - x_k; E - y_k]\n' ...
+             '  ψ_ref = π_h - β̂ - atan(y_e / Δ_h)\n' ...
+             '  β̂[k+1] = β̂[k] + h · γ_h · Δ_h · y_e / hypot(Δ_h, y_e)\n' ...
+             '  航路点切换: 若 d_k - x_e < R_switch 且 k < nWpt，则 k ← k + 1']), ...
+    [20 -110], 'white');
 end
 
 % ==============================================================================
-% SUB-BUILDER: LOS_Observer (GNC/LOSobserver.m + sat(r_d, r_max))
+% LEVEL-3 (inside ALOS_Guidance): 2D Path-Frame Rotation Matrix
+% ==============================================================================
+function buildPathRot2D(p)
+slx_clearSubsystem(p);
+
+add_block('simulink/Ports & Subsystems/In1', [p '/dp'], ...
+    'Port', '1', 'PortDimensions', '2', 'Position', [20 43 50 57]);
+add_block('simulink/Ports & Subsystems/In1', [p '/pi_h'], ...
+    'Port', '2', 'PortDimensions', '1', 'Position', [20 133 50 147]);
+add_block('simulink/Ports & Subsystems/Out1', [p '/xe_ye'], ...
+    'Port', '1', 'PortDimensions', '2', 'Position', [450 83 480 97]);
+
+add_block('simulink/Math Operations/Trigonometric Function', [p '/sc_pih'], ...
+    'Operator', 'sincos', 'Position', [90 120 125 160]);
+add_block('simulink/Math Operations/Unary Minus', [p '/neg_sin'], ...
+    'Position', [165 100 195 126]);
+
+% R2(pi_h)^T column-major: [cos(pi_h); -sin(pi_h); sin(pi_h); cos(pi_h)]
+add_block('simulink/Signal Routing/Mux', [p '/Mux_R2T'], ...
+    'Inputs', '4', 'Position', [235 90 240 175]);
+add_block('simulink/Math Operations/Reshape', [p '/R2T'], ...
+    'OutputDimensionality', 'Customize', 'OutputDimensions', '[2, 2]', ...
+    'Position', [275 117 315 147]);
+add_block('simulink/Math Operations/Product', [p '/MatMul'], ...
+    'Inputs', '**', 'Multiplication', 'Matrix(*)', ...
+    'Position', [365 65 405 115]);
+
+add_line(p, 'pi_h/1',    'sc_pih/1');
+add_line(p, 'sc_pih/1',  'neg_sin/1', 'autorouting', 'on');
+add_line(p, 'sc_pih/2',  'Mux_R2T/1', 'autorouting', 'on');
+add_line(p, 'neg_sin/1', 'Mux_R2T/2', 'autorouting', 'on');
+add_line(p, 'sc_pih/1',  'Mux_R2T/3', 'autorouting', 'on');
+add_line(p, 'sc_pih/2',  'Mux_R2T/4', 'autorouting', 'on');
+add_line(p, 'Mux_R2T/1', 'R2T/1');
+add_line(p, 'R2T/1',     'MatMul/1',  'autorouting', 'on');
+add_line(p, 'dp/1',      'MatMul/2',  'autorouting', 'on');
+add_line(p, 'MatMul/1',  'xe_ye/1');
+
+slx_addAnnotation(p, ...
+    sprintf('【3级数学子模块】路径坐标系二维矩阵旋转 (PathFrame_Rotation_2D)\n公式: [x_e; y_e] = [cos(π_h), sin(π_h); -sin(π_h), cos(π_h)] · [Δx; Δy]'), ...
+    [20 -55], 'lightBlue');
+end
+
+% ==============================================================================
+% LEVEL-2 (3/3): LOS_Observer (Native Discrete-Time Integrators w/ Built-in Sat)
 % ==============================================================================
 function buildLOSObserver(p)
 slx_clearSubsystem(p);
 
 add_block('simulink/Ports & Subsystems/In1', [p '/psi_ref'], ...
-    'Port', '1', 'PortDimensions', '1', 'Position', [20 83 50 97]);
+    'Port', '1', 'PortDimensions', '1', 'Position', [20 63 50 77]);
 add_block('simulink/Ports & Subsystems/Out1', [p '/psi_d'], ...
-    'Port', '1', 'PortDimensions', '1', 'Position', [710 43 740 57]);
+    'Port', '1', 'PortDimensions', '1', 'Position', [650 63 680 77]);
 add_block('simulink/Ports & Subsystems/Out1', [p '/r_d'], ...
-    'Port', '2', 'PortDimensions', '1', 'Position', [710 183 740 197]);
-
-% States at step k: psi_d (IC = psi0), r_d (IC = 0)
-add_block('simulink/Discrete/Unit Delay', [p '/State_psi_d'], ...
-    'InitialCondition', 'simParams.guid.psi0', 'SampleTime', 'simParams.guid.Ts', ...
-    'Position', [580 35 615 65]);
-add_block('simulink/Discrete/Unit Delay', [p '/State_r_d'], ...
-    'InitialCondition', '0', 'SampleTime', 'simParams.guid.Ts', ...
-    'Position', [580 175 615 205]);
+    'Port', '2', 'PortDimensions', '1', 'Position', [650 153 680 167]);
 
 % angleError = ssa(psi_ref - psi_d)
 add_block('simulink/Math Operations/Sum', [p '/Err_psi'], ...
-    'IconShape', 'rectangular', 'Inputs', '+-', 'Position', [100 75 130 115]);
-slx_addSSA(p, 'SSA_Obs', [165 75 230 115]);
+    'IconShape', 'rectangular', 'Inputs', '+-', 'Position', [95 55 125 95]);
+slx_addSSA(p, 'SSA_Obs', [160 55 225 95]);
 
 % rate_dot = wn^2 * angleError - 2*wn * r_d
 add_block('simulink/Math Operations/Gain', [p '/Gain_wn2'], ...
-    'Gain', 'simParams.guid.wn_obs_sq', 'Position', [270 80 325 110]);
+    'Gain', 'simParams.guid.wn_obs_sq', 'Position', [265 60 320 90]);
 add_block('simulink/Math Operations/Gain', [p '/Gain_2wn'], ...
-    'Gain', 'simParams.guid.two_wn_obs', 'Position', [270 140 325 170]);
+    'Gain', 'simParams.guid.two_wn_obs', 'Position', [265 135 320 165]);
 add_block('simulink/Math Operations/Sum', [p '/RateDot'], ...
-    'IconShape', 'rectangular', 'Inputs', '+-', 'Position', [365 95 395 145]);
+    'IconShape', 'rectangular', 'Inputs', '+-', 'Position', [365 75 395 125]);
 
-% Forward Euler + Saturation:
-%   psi_d_next = psi_d + h * r_d
-%   r_d_next   = sat(r_d + h * rate_dot, r_max)
-add_block('simulink/Math Operations/Gain', [p '/Gain_h_psi'], ...
-    'Gain', 'simParams.guid.Ts', 'Position', [430 35 475 65]);
-add_block('simulink/Math Operations/Sum', [p '/Next_psi_d'], ...
-    'IconShape', 'rectangular', 'Inputs', '++', 'Position', [510 30 540 70]);
+% Native Discrete-Time Integrators (Forward Euler, r_d has built-in state sat)
+add_block('simulink/Discrete/Discrete-Time Integrator', [p '/Int_r_d'], ...
+    'IntegratorMethod', 'Integration: Forward Euler', ...
+    'InitialCondition', '0', ...
+    'SampleTime', 'simParams.guid.Ts', ...
+    'LimitOutput', 'on', ...
+    'UpperSaturationLimit', 'simParams.guid.r_max', ...
+    'LowerSaturationLimit', '-simParams.guid.r_max', ...
+    'Position', [445 80 490 120]);
 
-add_block('simulink/Math Operations/Gain', [p '/Gain_h_r'], ...
-    'Gain', 'simParams.guid.Ts', 'Position', [430 105 475 135]);
-add_block('simulink/Math Operations/Sum', [p '/Next_r_raw'], ...
-    'IconShape', 'rectangular', 'Inputs', '++', 'Position', [500 170 530 210]);
-add_block('simulink/Discontinuities/Saturation', [p '/Sat_r_d'], ...
-    'UpperLimit', 'simParams.guid.r_max', 'LowerLimit', '-simParams.guid.r_max', ...
-    'Position', [540 175 565 205]);
+add_block('simulink/Discrete/Discrete-Time Integrator', [p '/Int_psi_d'], ...
+    'IntegratorMethod', 'Integration: Forward Euler', ...
+    'InitialCondition', 'simParams.guid.psi0', ...
+    'SampleTime', 'simParams.guid.Ts', ...
+    'Position', [545 50 590 90]);
 
 % Wiring
-add_line(p, 'psi_ref/1',     'Err_psi/1',    'autorouting', 'on');
-add_line(p, 'State_psi_d/1', 'Err_psi/2',    'autorouting', 'on');
-add_line(p, 'Err_psi/1',     'SSA_Obs/1',    'autorouting', 'on');
-add_line(p, 'SSA_Obs/1',     'Gain_wn2/1',   'autorouting', 'on');
-add_line(p, 'State_r_d/1',   'Gain_2wn/1',   'autorouting', 'on');
-add_line(p, 'Gain_wn2/1',    'RateDot/1',    'autorouting', 'on');
-add_line(p, 'Gain_2wn/1',    'RateDot/2',    'autorouting', 'on');
+add_line(p, 'psi_ref/1',   'Err_psi/1',   'autorouting', 'on');
+add_line(p, 'Int_psi_d/1', 'Err_psi/2',   'autorouting', 'on');
+add_line(p, 'Err_psi/1',   'SSA_Obs/1');
+add_line(p, 'SSA_Obs/1',   'Gain_wn2/1');
+add_line(p, 'Int_r_d/1',   'Gain_2wn/1',  'autorouting', 'on');
+add_line(p, 'Gain_wn2/1',  'RateDot/1',   'autorouting', 'on');
+add_line(p, 'Gain_2wn/1',  'RateDot/2',   'autorouting', 'on');
+add_line(p, 'RateDot/1',   'Int_r_d/1');
+add_line(p, 'Int_r_d/1',   'Int_psi_d/1', 'autorouting', 'on');
+add_line(p, 'Int_psi_d/1', 'psi_d/1');
+add_line(p, 'Int_r_d/1',   'r_d/1',       'autorouting', 'on');
 
-add_line(p, 'State_r_d/1',   'Gain_h_psi/1', 'autorouting', 'on');
-add_line(p, 'State_psi_d/1', 'Next_psi_d/1', 'autorouting', 'on');
-add_line(p, 'Gain_h_psi/1',  'Next_psi_d/2', 'autorouting', 'on');
-add_line(p, 'Next_psi_d/1',  'State_psi_d/1','autorouting', 'on');
-
-add_line(p, 'RateDot/1',     'Gain_h_r/1',   'autorouting', 'on');
-add_line(p, 'State_r_d/1',   'Next_r_raw/1', 'autorouting', 'on');
-add_line(p, 'Gain_h_r/1',    'Next_r_raw/2', 'autorouting', 'on');
-add_line(p, 'Next_r_raw/1',  'Sat_r_d/1',    'autorouting', 'on');
-add_line(p, 'Sat_r_d/1',     'State_r_d/1',  'autorouting', 'on');
-
-add_line(p, 'State_psi_d/1', 'psi_d/1',      'autorouting', 'on');
-add_line(p, 'State_r_d/1',   'r_d/1',        'autorouting', 'on');
+slx_addAnnotation(p, ...
+    sprintf(['【2级子模块】二阶临界阻尼LOS观测器 (LOS_Observer)\n' ...
+             '公式 (ω_n = K_f + √K_f):\n' ...
+             '  ψ_d[k+1] = ψ_d[k] + h · r_d[k]\n' ...
+             '  r_d[k+1] = sat(r_d[k] + h · (ω_n²·ssa(ψ_ref - ψ_d) - 2ω_n·r_d), ±r_max)']), ...
+    [20 -85], 'white');
 end

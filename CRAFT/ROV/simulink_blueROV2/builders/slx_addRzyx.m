@@ -105,4 +105,8 @@ add_line(subPath, 'Rx/1',     'RyRx/2',   'autorouting', 'on');
 add_line(subPath, 'Rz/1',     'RzRyRx/1', 'autorouting', 'on');
 add_line(subPath, 'RyRx/1',   'RzRyRx/2', 'autorouting', 'on');
 add_line(subPath, 'RzRyRx/1', 'R/1',      'autorouting', 'on');
+
+slx_addAnnotation(subPath, ...
+    sprintf('【3级数学子模块】体坐标系到NED旋转矩阵 (BODY-to-NED Rotation, Rzyx)\n公式: R(φ,θ,ψ) = Rz(ψ) · Ry(θ) · Rx(φ) ∈ SO(3)'), ...
+    [20 -55], 'lightBlue');
 end

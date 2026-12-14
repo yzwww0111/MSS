@@ -1,78 +1,103 @@
-function report = verify_SIMblueROV2(makePlots)
-% verify_SIMblueROV2  End-to-end automated verification comparing:
-%   Part A: Each of the 4 standalone Simulink testbenches against the
-%           corresponding original MSS .m functions:
-%             1. test_Guidance.slx       vs depthReference + ALOSpsi + LOSobserver
-%             2. test_Controller.slx     vs SIMblueROV2 controller + thrust allocator
-%             3. test_Environment.slx    vs oceanCurrents + waveForceRAO + waveDriftRAO
-%             4. test_BlueROV2_Model.slx vs rk4(@blueROV2, ...)
-%   Part B: Full closed-loop SIMblueROV2_System.slx (250 s) vs original
-%           CRAFT/ROV/SIMblueROV2.m numerical loop across all 45 signals.
+function report = verify_SIMblueROV2(makePlots, runAllL2Smoke)
+% verify_SIMblueROV2  End-to-end automated verification (using native Simulink
+% Signal Logging `logsout`) comparing:
+%   Part A: 4 Level-1 standalone testbenches (test_L1_*) vs original MSS .m
+%   Part B: 15 Level-2 standalone testbenches (test_L2_*) compile & run check
+%   Part C: Full closed-loop SIMblueROV2_System.slx (250 s) vs original
+%           CRAFT/ROV/SIMblueROV2.m across all 45 channels via `logsout`.
 %
 % Usage:
-%   report = verify_SIMblueROV2();       % Build (if missing), verify, and plot
-%   report = verify_SIMblueROV2(false);  % Verify without opening figures
+%   report = verify_SIMblueROV2();            % Verify all & plot overlays
+%   report = verify_SIMblueROV2(false, true); % Headless verification
 
-if nargin < 1
-    makePlots = true;
-end
+if nargin < 1, makePlots = true; end
+if nargin < 2, runAllL2Smoke = true; end
 
 thisDir = fileparts(mfilename('fullpath'));
-tbDir   = fullfile(thisDir, 'testbenches');
+l1Dir   = fullfile(thisDir, 'testbenches', 'level1');
+l2Dir   = fullfile(thisDir, 'testbenches', 'level2');
 addpath(thisDir);
 addpath(fullfile(thisDir, 'builders'));
-addpath(tbDir);
+addpath(l1Dir);
+addpath(l2Dir);
 
 % Build models automatically if not yet generated locally
 if ~exist(fullfile(thisDir, 'SIMblueROV2_System.slx'), 'file') || ...
-   ~exist(fullfile(tbDir, 'test_Guidance.slx'), 'file')
+   ~exist(fullfile(l1Dir, 'test_L1_Guidance.slx'), 'file') || ...
+   ~exist(fullfile(l2Dir, 'test_L2_Depth_Reference.slx'), 'file')
     build_all_SIMblueROV2(false);
 end
 
 simParams = init_SIMblueROV2();
 
 fprintf('\n==================================================================\n');
-fprintf(' PART A: STANDALONE MODULE TESTBENCH VERIFICATION\n');
+fprintf(' PART A: LEVEL-1 STANDALONE TESTBENCH VERIFICATION (logsout)\n');
 fprintf('==================================================================\n');
+report.guidance    = verifyL1Guidance(simParams);
+report.controller  = verifyL1Controller(simParams);
+report.environment = verifyL1Environment(simParams);
+report.plant       = verifyL1Plant(simParams);
 
-report.guidance    = verifyGuidanceTestbench(simParams);
-report.controller  = verifyControllerTestbench(simParams);
-report.environment = verifyEnvironmentTestbench(simParams);
-report.plant       = verifyPlantTestbench(simParams);
+if runAllL2Smoke
+    fprintf('\n==================================================================\n');
+    fprintf(' PART B: 15 LEVEL-2 STANDALONE TESTBENCH RUN CHECK\n');
+    fprintf('==================================================================\n');
+    l2Models = { ...
+        'test_L2_Depth_Reference', 'test_L2_ALOS_Guidance', 'test_L2_LOS_Observer', ...
+        'test_L2_Depth_Gradient_Controller', 'test_L2_Heading_PID_Controller', 'test_L2_Thrust_Allocation', ...
+        'test_L2_Ocean_Current', 'test_L2_Wave_Encounter_Kinematics', ...
+        'test_L2_Wave_Force_1stOrder_RAO', 'test_L2_Wave_Drift_2ndOrder_RAO', ...
+        'test_L2_RigidBody_Coriolis_CRB', 'test_L2_AddedMass_Coriolis_CA', ...
+        'test_L2_Hydrodynamic_Damping_D', 'test_L2_Restoring_Forces_g', 'test_L2_Kinematics_6DOF'};
+    report.l2Passed = true(1, numel(l2Models));
+    for k = 1:numel(l2Models)
+        try
+            simOut = sim(l2Models{k}, 'ReturnWorkspaceOutputs', 'on');
+            logs = simOut.get('logsout');
+            fprintf('  [PASS] %-36s (%d logged signals)\n', l2Models{k}, logs.numElements);
+        catch ME
+            report.l2Passed(k) = false;
+            fprintf('  [FAIL] %-36s : %s\n', l2Models{k}, ME.message);
+        end
+    end
+end
 
 fprintf('\n==================================================================\n');
-fprintf(' PART B: FULL CLOSED-LOOP SYSTEM VERIFICATION (250 s)\n');
+fprintf(' PART C: FULL CLOSED-LOOP SYSTEM VERIFICATION (250 s, logsout)\n');
 fprintf('==================================================================\n');
-
-report.fullSystem  = verifyFullSystem(simParams, makePlots);
+report.fullSystem = verifyFullSystem(simParams, makePlots);
 
 fprintf('\n==================================================================\n');
 fprintf(' VERIFICATION SUMMARY\n');
 fprintf('==================================================================\n');
-fprintf('  [Guidance Testbench]    max abs err = %.3e\n', report.guidance.maxErr);
-fprintf('  [Controller Testbench]  max abs err = %.3e\n', report.controller.maxErr);
-fprintf('  [Environment Testbench] max abs err = %.3e\n', report.environment.maxErr);
-fprintf('  [Plant Testbench]       max abs err = %.3e\n', report.plant.maxErr);
-fprintf('  [Full System eta]       max abs err = %.3e (m / rad)\n', report.fullSystem.maxErr_eta);
-fprintf('  [Full System nu]        max abs err = %.3e (m/s / rad/s)\n', report.fullSystem.maxErr_nu);
-fprintf('  [Full System rpm]       max abs err = %.3e (rpm)\n', report.fullSystem.maxErr_rpm);
-fprintf('  [Full System waves]     max abs err = %.3e (N / Nm)\n', report.fullSystem.maxErr_wave);
+fprintf('  [L1 Guidance]        max abs err = %.3e\n', report.guidance.maxErr);
+fprintf('  [L1 Controller]      max abs err = %.3e\n', report.controller.maxErr);
+fprintf('  [L1 Environment]     max abs err = %.3e\n', report.environment.maxErr);
+fprintf('  [L1 BlueROV2_Model]  max abs err = %.3e\n', report.plant.maxErr);
+if runAllL2Smoke
+    fprintf('  [L2 Testbenches]     %d / %d passed\n', sum(report.l2Passed), numel(report.l2Passed));
+end
+fprintf('  [Full System eta]    max abs err = %.3e (m / rad)\n', report.fullSystem.maxErr_eta);
+fprintf('  [Full System nu]     max abs err = %.3e (m/s / rad/s)\n', report.fullSystem.maxErr_nu);
+fprintf('  [Full System rpm]    max abs err = %.3e (rpm)\n', report.fullSystem.maxErr_rpm);
+fprintf('  [Full System waves]  max abs err = %.3e (N / Nm)\n', report.fullSystem.maxErr_wave);
 fprintf('==================================================================\n');
-
 end
 
 % ==============================================================================
-% A1. VERIFY test_Guidance.slx
+% A1. VERIFY test_L1_Guidance.slx
 % ==============================================================================
-function res = verifyGuidanceTestbench(simParams)
-simOut = sim('test_Guidance', 'ReturnWorkspaceOutputs', 'on');
-data = getLoggedVar(simOut, 'test_guid_out');
-t = (0:simParams.h:(size(data,1)-1)*simParams.h)';
-eta_in = data(:, 1:6);
-slx_out = data(:, 7:11); % [z_d, zdot_d, psi_d, r_d, y_e]
+function res = verifyL1Guidance(simParams)
+simOut = sim('test_L1_Guidance', 'ReturnWorkspaceOutputs', 'on');
+logs = simOut.get('logsout');
+t = (0:simParams.h:80)';
+
+eta_in  = getSignal(logs, 'eta_in', t);
+slx_out = [getSignal(logs,'z_d',t), getSignal(logs,'zdot_d',t), ...
+           getSignal(logs,'psi_d',t), getSignal(logs,'r_d',t), getSignal(logs,'y_e',t)];
 
 clear ALOSpsi;
-n = size(data, 1);
+n = numel(t);
 ref_out = zeros(n, 5);
 psi_d = simParams.guid.psi0;
 r_d = 0;
@@ -91,26 +116,28 @@ end
 err = max(abs(slx_out - ref_out), [], 1);
 res.perChannel = err;
 res.maxErr = max(err);
-fprintf('  test_Guidance       : maxErr = %.3e  [z_d=%.1e, zdot_d=%.1e, psi_d=%.1e, r_d=%.1e, y_e=%.1e]\n', ...
+fprintf('  test_L1_Guidance       : maxErr = %.3e  [z_d=%.1e, zdot_d=%.1e, psi_d=%.1e, r_d=%.1e, y_e=%.1e]\n', ...
     res.maxErr, err(1), err(2), err(3), err(4), err(5));
 end
 
 % ==============================================================================
-% A2. VERIFY test_Controller.slx
+% A2. VERIFY test_L1_Controller.slx
 % ==============================================================================
-function res = verifyControllerTestbench(simParams)
-simOut = sim('test_Controller', 'ReturnWorkspaceOutputs', 'on');
-data = getLoggedVar(simOut, 'test_ctrl_out');
-n = size(data, 1);
+function res = verifyL1Controller(simParams)
+simOut = sim('test_L1_Controller', 'ReturnWorkspaceOutputs', 'on');
+logs = simOut.get('logsout');
+t = (0:simParams.h:30)';
+n = numel(t);
 
-z_d_in    = data(:, 1);
-zdot_d_in = data(:, 2);
-psi_d_in  = data(:, 3);
-r_d_in    = data(:, 4);
-nu_in     = data(:, 5:10);
-eta_in    = data(:, 11:16);
-nu_c_in   = data(:, 17:22);
-slx_out   = data(:, 23:46); % [tau_ctrl(6), tau_cmd(6), rpm_cmd(6), rpm(6)]
+z_d_in    = getSignal(logs, 'z_d_in', t);
+zdot_d_in = getSignal(logs, 'zdot_d_in', t);
+psi_d_in  = getSignal(logs, 'psi_d_in', t);
+r_d_in    = getSignal(logs, 'r_d_in', t);
+nu_in     = getSignal(logs, 'nu_in', t);
+eta_in    = getSignal(logs, 'eta_in', t);
+nu_c_in   = getSignal(logs, 'nu_c_in', t);
+slx_out   = [getSignal(logs,'tau_ctrl',t), getSignal(logs,'tau_cmd',t), ...
+             getSignal(logs,'rpm_cmd',t),  getSignal(logs,'rpm',t)];
 
 ref_out = zeros(n, 24);
 z_int = 0; w_d = 0; psi_int = 0;
@@ -145,27 +172,27 @@ for i = 1:n
 end
 
 err = abs(slx_out - ref_out);
-res.maxErr_tau  = max(max(err(:, 1:12)));
-res.maxErr_rpm  = max(max(err(:, 13:24)));
-res.maxErr      = max(err(:));
-fprintf('  test_Controller     : maxErr = %.3e  [tau=%.1e, rpm=%.1e]\n', ...
+res.maxErr_tau = max(max(err(:, 1:12)));
+res.maxErr_rpm = max(max(err(:, 13:24)));
+res.maxErr     = max(err(:));
+fprintf('  test_L1_Controller     : maxErr = %.3e  [tau=%.1e, rpm=%.1e]\n', ...
     res.maxErr, res.maxErr_tau, res.maxErr_rpm);
 end
 
 % ==============================================================================
-% A3. VERIFY test_Environment.slx
+% A3. VERIFY test_L1_Environment.slx
 % ==============================================================================
-function res = verifyEnvironmentTestbench(simParams)
-simOut = sim('test_Environment', 'ReturnWorkspaceOutputs', 'on');
-data = getLoggedVar(simOut, 'test_env_out');
-n = size(data, 1);
-t = (0:simParams.h:(n-1)*simParams.h)';
+function res = verifyL1Environment(simParams)
+simOut = sim('test_L1_Environment', 'ReturnWorkspaceOutputs', 'on');
+logs = simOut.get('logsout');
+t = (0:simParams.h:40)';
+n = numel(t);
 
-eta_in = data(:, 1:6);
-nu_in  = data(:, 7:12);
-slx_out = data(:, 13:36); % [nu_c(6), nu_c_dot(6), tau_wave1(6), tau_wave2(6)]
+eta_in  = getSignal(logs, 'eta_in', t);
+nu_in   = getSignal(logs, 'nu_in', t);
+slx_out = [getSignal(logs,'nu_c',t), getSignal(logs,'nu_c_dot',t), ...
+           getSignal(logs,'tau_wave1',t), getSignal(logs,'tau_wave2',t)];
 
-% Re-initialize reference waveModel identically
 rng(1);
 [~, waveModel] = waveInitialization(simParams.plant.vessel, simParams.wave.environment);
 RAO_steps = max(1, round(simParams.wave.Ts / simParams.h));
@@ -192,22 +219,21 @@ res.maxErr_curr  = max(max(err(:, 1:12)));
 res.maxErr_wave1 = max(max(err(:, 13:18)));
 res.maxErr_wave2 = max(max(err(:, 19:24)));
 res.maxErr       = max(err(:));
-fprintf('  test_Environment    : maxErr = %.3e  [curr=%.1e, wave1=%.1e, wave2=%.1e]\n', ...
+fprintf('  test_L1_Environment    : maxErr = %.3e  [curr=%.1e, wave1=%.1e, wave2=%.1e]\n', ...
     res.maxErr, res.maxErr_curr, res.maxErr_wave1, res.maxErr_wave2);
 end
 
 % ==============================================================================
-% A4. VERIFY test_BlueROV2_Model.slx
+% A4. VERIFY test_L1_BlueROV2_Model.slx
 % ==============================================================================
-function res = verifyPlantTestbench(simParams)
-simOut = sim('test_BlueROV2_Model', 'ReturnWorkspaceOutputs', 'on');
-data = getLoggedVar(simOut, 'test_plant_out');
-n = size(data, 1);
+function res = verifyL1Plant(simParams)
+simOut = sim('test_L1_BlueROV2_Model', 'ReturnWorkspaceOutputs', 'on');
+logs = simOut.get('logsout');
 h = simParams.h;
-t = (0:h:(n-1)*h)';
-slx_x = data(:, 7:18); % [nu(6), eta(6)]
+t = (0:h:40)';
+n = numel(t);
+slx_x = [getSignal(logs, 'nu', t), getSignal(logs, 'eta', t)];
 
-% Analytical open-loop wrench matching test_BlueROV2_Model.slx sources
 tau_fn = @(tk) [1.5*(tk >= 2); 0; 2.5*(tk >= 8); 0; 0; 0.15*sin(0.25*tk)];
 f_ode  = @(tk, xk) blueROV2(xk, tau_fn(tk), 0, 0, 0, simParams.wave.environment.w0);
 
@@ -229,24 +255,34 @@ err = abs(slx_x - ref_x);
 res.maxErr_nu  = max(max(err(:, 1:6)));
 res.maxErr_eta = max(max(err(:, 7:12)));
 res.maxErr     = max(err(:));
-fprintf('  test_BlueROV2_Model : maxErr = %.3e  [nu=%.1e, eta=%.1e]\n', ...
+fprintf('  test_L1_BlueROV2_Model : maxErr = %.3e  [nu=%.1e, eta=%.1e]\n', ...
     res.maxErr, res.maxErr_nu, res.maxErr_eta);
 end
 
 % ==============================================================================
-% B. VERIFY FULL CLOSED-LOOP SYSTEM (SIMblueROV2_System.slx vs SIMblueROV2.m)
+% C. VERIFY FULL CLOSED-LOOP SYSTEM (SIMblueROV2_System.slx vs SIMblueROV2.m)
 % ==============================================================================
 function res = verifyFullSystem(simParams, makePlots)
 simOut = sim('SIMblueROV2_System', 'ReturnWorkspaceOutputs', 'on');
-slx_data = getLoggedVar(simOut, 'simdata_slx'); % [N x 45]
-
-% Run exact reference loop from CRAFT/ROV/SIMblueROV2.m (without spawning 6 figs)
-ref_full = runReferenceSIMblueROV2(simParams);  % [N x 46]
-ref_data = ref_full(:, 2:46);                   % [N x 45] (excluding z_ref col 1)
-
+logs = simOut.get('logsout');
 t = simParams.guid.t_ref;
-diffMat = abs(slx_data - ref_data);
 
+slx_data = [ ...
+    getSignal(logs, 'z_d', t), ...
+    getSignal(logs, 'psi_d', t), ...
+    getSignal(logs, 'y_e', t), ...
+    getSignal(logs, 'nu', t), ...
+    getSignal(logs, 'eta', t), ...
+    getSignal(logs, 'tau_cmd', t), ...
+    getSignal(logs, 'tau_wave1', t), ...
+    getSignal(logs, 'tau_wave2', t), ...
+    getSignal(logs, 'rpm_cmd', t), ...
+    getSignal(logs, 'rpm', t)];
+
+ref_full = runReferenceSIMblueROV2(simParams);
+ref_data = ref_full(:, 2:46);
+
+diffMat = abs(slx_data - ref_data);
 res.maxErr_z_d   = max(diffMat(:, 1));
 res.maxErr_psi_d = max(diffMat(:, 2));
 res.maxErr_y_e   = max(diffMat(:, 3));
@@ -351,13 +387,37 @@ end
 end
 
 % ==============================================================================
+% ROBUST SIGNAL LOGGING EXTRACTOR (handles scalar/1-D/2-D & ZOH multi-rate)
+% ==============================================================================
+function mat = getSignal(logsout, sigName, t_target)
+elem = logsout.getElement(sigName);
+ts   = elem.Values;
+t_s  = ts.Time(:);
+raw  = ts.Data;
+
+if ndims(raw) == 3
+    % [M x 1 x N] -> [N x M]
+    mat = permute(raw, [3 1 2]);
+    mat = reshape(mat, size(mat, 1), []);
+elseif isvector(raw)
+    mat = raw(:);
+else
+    mat = raw;
+end
+
+if numel(t_s) ~= numel(t_target) || max(abs(t_s - t_target)) > 1e-9
+    % Zero-order hold resampling for multi-rate signals (e.g. Ts=0.10s -> 0.05s)
+    mat = interp1(t_s, mat, t_target, 'previous', 'extrap');
+end
+end
+
+% ==============================================================================
 % OVERLAY COMPARISON PLOTS
 % ==============================================================================
 function plotComparison(t, ref_data, slx_data, simParams)
-figure('Name', 'SIMblueROV2: Original .m vs Pure Simulink Verification', ...
+figure('Name', 'SIMblueROV2: Original .m vs Pure Simulink Verification (logsout)', ...
        'NumberTitle', 'off', 'Position', [80 80 1280 760]);
 
-% 1. Depth tracking
 subplot(2,2,1);
 plot(t, ref_data(:,12), 'b-', 'LineWidth', 1.8); hold on;
 plot(t, slx_data(:,12), 'r--', 'LineWidth', 1.4);
@@ -367,7 +427,6 @@ xlabel('Time (s)'); ylabel('Depth (m)');
 title(sprintf('Depth (max err = %.2e m)', max(abs(slx_data(:,12)-ref_data(:,12)))));
 legend('Original .m', 'Pure Simulink', 'Depth setpoint');
 
-% 2. North-East Path
 subplot(2,2,2);
 plot(ref_data(:,11), ref_data(:,10), 'b-', 'LineWidth', 1.8); hold on;
 plot(slx_data(:,11), slx_data(:,10), 'r--', 'LineWidth', 1.4);
@@ -377,7 +436,6 @@ xlabel('East (m)'); ylabel('North (m)');
 title(sprintf('NE Path (max err = %.2e m)', max(max(abs(slx_data(:,10:11)-ref_data(:,10:11))))));
 legend('Original .m', 'Pure Simulink', 'Waypoints');
 
-% 3. Heading tracking
 subplot(2,2,3);
 plot(t, rad2deg(ref_data(:,15)), 'b-', 'LineWidth', 1.8); hold on;
 plot(t, rad2deg(slx_data(:,15)), 'r--', 'LineWidth', 1.4);
@@ -387,7 +445,6 @@ xlabel('Time (s)'); ylabel('Heading (deg)');
 title(sprintf('Heading (max err = %.2e deg)', max(abs(rad2deg(slx_data(:,15)-ref_data(:,15))))));
 legend('Original .m', 'Pure Simulink', 'ALOS psi_d');
 
-% 4. Thruster 1 & 5 RPM
 subplot(2,2,4);
 plot(t, ref_data(:,40), 'b-', 'LineWidth', 1.5); hold on;
 plot(t, slx_data(:,40), 'r--', 'LineWidth', 1.2);
@@ -397,12 +454,4 @@ grid on;
 xlabel('Time (s)'); ylabel('Thruster Speed (rpm)');
 title(sprintf('Thruster RPM (max err = %.2e rpm)', max(max(abs(slx_data(:,40:45)-ref_data(:,40:45))))));
 legend('T1 .m', 'T1 Simulink', 'T5 .m', 'T5 Simulink');
-end
-
-function val = getLoggedVar(simOut, varName)
-if isa(simOut, 'Simulink.SimulationOutput') && any(strcmp(simOut.who, varName))
-    val = simOut.get(varName);
-else
-    val = evalin('base', varName);
-end
 end

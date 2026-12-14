@@ -1,20 +1,32 @@
-function populate_Environment(subPath)
-% populate_Environment  Populate a pure-Simulink Environment subsystem combining:
-%   1. Ocean_Current    (Continuous) : 3-D irrotational NED current -> BODY
-%      nu_c, nu_c_dot (matches LIBRARY/environment/oceanCurrents.m)
-%   2. Wave_Disturbance (Ts = 0.10s) : 1st-order directional wave force RAO +
-%      2nd-order mean wave drift RAO with depth attenuation and trapezoidal
-%      encounter phase accumulation (matches waveForceRAO.m & waveDriftRAO.m)
+function populate_Environment(subPath, targetL2)
+% populate_Environment  Populate the Level-1 Environment subsystem (or a single
+% Level-2 sub-module when targetL2 is provided) using pure Simulink matrix/tensor
+% library blocks.
 %
-% Reserved Interfaces:
-%   Input  1: eta       (6)  NED pose [N E D phi theta psi]'
-%   Input  2: nu        (6)  Body velocities [u v w p q r]'
-%   Output 1: nu_c      (6)  Body current velocity [u_c v_c w_c 0 0 0]'
-%   Output 2: nu_c_dot  (6)  Body current acceleration derivative (6x1)
-%   Output 3: tau_wave1 (6)  1st-order wave load at CG (N, Nm)
-%   Output 4: tau_wave2 (6)  2nd-order mean wave-drift load at CG (N, Nm)
+% Theoretical Level-2 Classification:
+%   1. Ocean_Current             (Continuous) : 3-D irrotational NED current -> BODY
+%   2. Wave_Encounter_Kinematics (Ts = 0.10s) : Encounter freq, trapezoidal phase, depth att
+%   3. Wave_Force_1stOrder_RAO   (Ts = 0.10s) : 1st-order wave load via 3-D tensor RAO LUT
+%   4. Wave_Drift_2ndOrder_RAO   (Ts = 0.10s) : 2nd-order mean drift via 3-D tensor RAO LUT
 %
-% Pure Simulink matrix/tensor operations only (zero MATLAB Function wrappers).
+% Usage:
+%   populate_Environment(subPath)
+%   populate_Environment(subPath, 'Ocean_Current')
+%   populate_Environment(subPath, 'Wave_Encounter_Kinematics')
+%   populate_Environment(subPath, 'Wave_Force_1stOrder_RAO')
+%   populate_Environment(subPath, 'Wave_Drift_2ndOrder_RAO')
+
+if nargin >= 2 && ~isempty(targetL2)
+    switch targetL2
+        case 'Ocean_Current',             buildOceanCurrent(subPath);
+        case 'Wave_Encounter_Kinematics', buildWaveKinematics(subPath);
+        case 'Wave_Force_1stOrder_RAO',   buildWaveForce1stOrder(subPath);
+        case 'Wave_Drift_2ndOrder_RAO',   buildWaveDrift2ndOrder(subPath);
+        otherwise
+            error('populate_Environment:UnknownL2', 'Unknown Level-2 module: %s', targetL2);
+    end
+    return;
+end
 
 slx_clearSubsystem(subPath);
 
@@ -23,54 +35,75 @@ slx_clearSubsystem(subPath);
 % ------------------------------------------------------------------------------
 add_block('simulink/Ports & Subsystems/In1', [subPath '/eta'], ...
     'Port', '1', 'PortDimensions', '6', 'SampleTime', '-1', ...
-    'Position', [25 103 55 117]);
+    'Position', [25 113 55 127]);
 add_block('simulink/Ports & Subsystems/In1', [subPath '/nu'], ...
     'Port', '2', 'PortDimensions', '6', 'SampleTime', '-1', ...
-    'Position', [25 223 55 237]);
+    'Position', [25 253 55 267]);
 
 add_block('simulink/Ports & Subsystems/Out1', [subPath '/nu_c'], ...
-    'Port', '1', 'PortDimensions', '6', 'Position', [520 53 550 67]);
+    'Port', '1', 'PortDimensions', '6', 'Position', [740 53 770 67]);
 add_block('simulink/Ports & Subsystems/Out1', [subPath '/nu_c_dot'], ...
-    'Port', '2', 'PortDimensions', '6', 'Position', [520 113 550 127]);
+    'Port', '2', 'PortDimensions', '6', 'Position', [740 113 770 127]);
 add_block('simulink/Ports & Subsystems/Out1', [subPath '/tau_wave1'], ...
-    'Port', '3', 'PortDimensions', '6', 'Position', [520 213 550 227]);
+    'Port', '3', 'PortDimensions', '6', 'Position', [740 228 770 242]);
 add_block('simulink/Ports & Subsystems/Out1', [subPath '/tau_wave2'], ...
-    'Port', '4', 'PortDimensions', '6', 'Position', [520 273 550 287]);
+    'Port', '4', 'PortDimensions', '6', 'Position', [740 368 770 382]);
 
 % ------------------------------------------------------------------------------
-% 1. OCEAN CURRENT SUBSYSTEM (Continuous, synced with RK4 stages)
+% LEVEL-2 SUBSYSTEMS
 % ------------------------------------------------------------------------------
 currPath = [subPath '/Ocean_Current'];
 add_block('simulink/Ports & Subsystems/Subsystem', currPath, ...
     'Position', [175 40 390 140], 'BackgroundColor', 'cyan');
 buildOceanCurrent(currPath);
 
-% ------------------------------------------------------------------------------
-% 2. WAVE DISTURBANCE SUBSYSTEM (Discrete Ts = 0.10 s, 3-D Tensor Matrix Ops)
-% ------------------------------------------------------------------------------
-wavePath = [subPath '/Wave_Disturbance'];
-add_block('simulink/Ports & Subsystems/Subsystem', wavePath, ...
-    'Position', [175 195 390 305], 'BackgroundColor', 'yellow');
-buildWaveDisturbance(wavePath);
+kinPath = [subPath '/Wave_Encounter_Kinematics'];
+add_block('simulink/Ports & Subsystems/Subsystem', kinPath, ...
+    'Position', [175 190 390 385], 'BackgroundColor', 'yellow');
+buildWaveKinematics(kinPath);
 
-% Connect internals
-add_line(subPath, 'eta/1', 'Ocean_Current/1',    'autorouting', 'on');
-add_line(subPath, 'nu/1',  'Ocean_Current/2',    'autorouting', 'on');
-add_line(subPath, 'eta/1', 'Wave_Disturbance/1', 'autorouting', 'on');
-add_line(subPath, 'nu/1',  'Wave_Disturbance/2', 'autorouting', 'on');
+f1Path = [subPath '/Wave_Force_1stOrder_RAO'];
+add_block('simulink/Ports & Subsystems/Subsystem', f1Path, ...
+    'Position', [475 180 680 290], 'BackgroundColor', 'yellow');
+buildWaveForce1stOrder(f1Path);
 
-add_line(subPath, 'Ocean_Current/1',    'nu_c/1',      'autorouting', 'on');
-add_line(subPath, 'Ocean_Current/2',    'nu_c_dot/1',  'autorouting', 'on');
-add_line(subPath, 'Wave_Disturbance/1', 'tau_wave1/1', 'autorouting', 'on');
-add_line(subPath, 'Wave_Disturbance/2', 'tau_wave2/1', 'autorouting', 'on');
+f2Path = [subPath '/Wave_Drift_2ndOrder_RAO'];
+add_block('simulink/Ports & Subsystems/Subsystem', f2Path, ...
+    'Position', [475 325 680 420], 'BackgroundColor', 'yellow');
+buildWaveDrift2ndOrder(f2Path);
 
+% Wiring
+add_line(subPath, 'eta/1', 'Ocean_Current/1',             'autorouting', 'on');
+add_line(subPath, 'nu/1',  'Ocean_Current/2',             'autorouting', 'on');
+add_line(subPath, 'eta/1', 'Wave_Encounter_Kinematics/1', 'autorouting', 'on');
+add_line(subPath, 'nu/1',  'Wave_Encounter_Kinematics/2', 'autorouting', 'on');
+
+add_line(subPath, 'Ocean_Current/1', 'nu_c/1',     'autorouting', 'on');
+add_line(subPath, 'Ocean_Current/2', 'nu_c_dot/1', 'autorouting', 'on');
+
+% Wave_Encounter_Kinematics outputs: 1=beta_grid, 2=att1_grid, 3=att2_grid, 4=cosPhase, 5=sinPhase
+add_line(subPath, 'Wave_Encounter_Kinematics/1', 'Wave_Force_1stOrder_RAO/1', 'autorouting', 'on');
+add_line(subPath, 'Wave_Encounter_Kinematics/2', 'Wave_Force_1stOrder_RAO/2', 'autorouting', 'on');
+add_line(subPath, 'Wave_Encounter_Kinematics/4', 'Wave_Force_1stOrder_RAO/3', 'autorouting', 'on');
+add_line(subPath, 'Wave_Encounter_Kinematics/5', 'Wave_Force_1stOrder_RAO/4', 'autorouting', 'on');
+
+add_line(subPath, 'Wave_Encounter_Kinematics/1', 'Wave_Drift_2ndOrder_RAO/1', 'autorouting', 'on');
+add_line(subPath, 'Wave_Encounter_Kinematics/3', 'Wave_Drift_2ndOrder_RAO/2', 'autorouting', 'on');
+
+add_line(subPath, 'Wave_Force_1stOrder_RAO/1', 'tau_wave1/1', 'autorouting', 'on');
+add_line(subPath, 'Wave_Drift_2ndOrder_RAO/1', 'tau_wave2/1', 'autorouting', 'on');
+
+slx_addAnnotation(subPath, ...
+    sprintf(['【1级模块】海洋环境与波浪干扰 (Environment)\n' ...
+             '  L2-1 Ocean_Current             (连续)   : 三维不可旋海流变换 ν_c, ν̇_c\n' ...
+             '  L2-2 Wave_Encounter_Kinematics (0.10 s) : 遭遇频率 Ω_e、梯形相位累积、深度衰减因子\n' ...
+             '  L2-3 Wave_Force_1stOrder_RAO   (0.10 s) : 一阶波浪力 3D 张量 RAO 合成 τ_wave1\n' ...
+             '  L2-4 Wave_Drift_2ndOrder_RAO   (0.10 s) : 二阶平均漂移力 3D 张量 RAO 合成 τ_wave2']), ...
+    [25 -100], 'cyan');
 end
 
 % ==============================================================================
-% SUB-BUILDER 1: Ocean_Current (LIBRARY/environment/oceanCurrents.m)
-%   v_c_b     = R(eta)' * v_c_n
-%   nu_c      = [v_c_b; 0; 0; 0]
-%   nu_c_dot  = [-S(nu2) * v_c_b; 0; 0; 0] = [v_c_b x nu2; 0; 0; 0]
+% LEVEL-2 (1/4): Ocean_Current
 % ==============================================================================
 function buildOceanCurrent(p)
 slx_clearSubsystem(p);
@@ -99,7 +132,6 @@ add_block('simulink/Sources/Constant', [p '/v_c_n'], ...
 add_block('simulink/Math Operations/Product', [p '/v_c_b'], ...
     'Inputs', '**', 'Multiplication', 'Matrix(*)', 'Position', [365 60 405 110]);
 
-% -S(nu2) * v_c_b = v_c_b x nu2
 slx_addCross3(p, 'Cross_vcb_nu2', [450 165 520 215]);
 
 add_block('simulink/Sources/Constant', [p '/Zero3'], ...
@@ -109,36 +141,34 @@ add_block('simulink/Signal Routing/Mux', [p '/Mux_nuc'], ...
 add_block('simulink/Signal Routing/Mux', [p '/Mux_nucdot'], ...
     'Inputs', '2', 'Position', [585 175 590 225]);
 
-% Wiring
-add_line(p, 'eta/1',         'Sel_att/1');
-add_line(p, 'nu/1',          'Sel_nu2/1');
-add_line(p, 'Sel_att/1',     'Rzyx_Curr/1');
-add_line(p, 'Rzyx_Curr/1',   'R_trans/1');
-add_line(p, 'R_trans/1',     'v_c_b/1',        'autorouting', 'on');
-add_line(p, 'v_c_n/1',       'v_c_b/2',        'autorouting', 'on');
-add_line(p, 'v_c_b/1',       'Mux_nuc/1',      'autorouting', 'on');
-add_line(p, 'Zero3/1',       'Mux_nuc/2',      'autorouting', 'on');
-add_line(p, 'Mux_nuc/1',     'nu_c/1');
+add_line(p, 'eta/1',          'Sel_att/1');
+add_line(p, 'nu/1',           'Sel_nu2/1');
+add_line(p, 'Sel_att/1',      'Rzyx_Curr/1');
+add_line(p, 'Rzyx_Curr/1',    'R_trans/1');
+add_line(p, 'R_trans/1',      'v_c_b/1',        'autorouting', 'on');
+add_line(p, 'v_c_n/1',        'v_c_b/2',        'autorouting', 'on');
+add_line(p, 'v_c_b/1',        'Mux_nuc/1',      'autorouting', 'on');
+add_line(p, 'Zero3/1',        'Mux_nuc/2',      'autorouting', 'on');
+add_line(p, 'Mux_nuc/1',      'nu_c/1');
 
-add_line(p, 'v_c_b/1',       'Cross_vcb_nu2/1','autorouting', 'on');
-add_line(p, 'Sel_nu2/1',     'Cross_vcb_nu2/2','autorouting', 'on');
-add_line(p, 'Cross_vcb_nu2/1','Mux_nucdot/1',  'autorouting', 'on');
-add_line(p, 'Zero3/1',       'Mux_nucdot/2',   'autorouting', 'on');
-add_line(p, 'Mux_nucdot/1',  'nu_c_dot/1');
+add_line(p, 'v_c_b/1',        'Cross_vcb_nu2/1','autorouting', 'on');
+add_line(p, 'Sel_nu2/1',      'Cross_vcb_nu2/2','autorouting', 'on');
+add_line(p, 'Cross_vcb_nu2/1','Mux_nucdot/1',   'autorouting', 'on');
+add_line(p, 'Zero3/1',        'Mux_nucdot/2',   'autorouting', 'on');
+add_line(p, 'Mux_nucdot/1',   'nu_c_dot/1');
+
+slx_addAnnotation(p, ...
+    sprintf(['【2级子模块】三维不可旋海流变换 (Ocean_Current, Fossen 2027 Sec. 10.3)\n' ...
+             '公式:\n' ...
+             '  v_c^b = R(φ,θ,ψ)^T · v_c^n,   ν_c = [v_c^b; 0₃ₓ₁]\n' ...
+             '  ν̇_c   = [-S(ν₂)·v_c^b; 0₃ₓ₁] = [v_c^b × ν₂; 0₃ₓ₁]']), ...
+    [20 -85], 'white');
 end
 
 % ==============================================================================
-% SUB-BUILDER 2: Wave_Disturbance (waveForceRAO.m + waveDriftRAO.m, Ts = 0.10 s)
-%   Uses pure 2-D/3-D matrix/tensor Simulink blocks:
-%     - U = [cos(psi), sin(psi)] * R(1:2,:) * nu(1:3)
-%     - beta_RAO [1x24] = mod(beta_wave - psi + mu, 2*pi)
-%     - Omega_e [100x24] = Omega_grid - (waveNumber * U) * cos(beta_RAO)
-%     - Exact trapezoidal phase accumulation (IC = randomPhases at t=0)
-%     - Depth attenuation exp(-k*Delta_d) and exp(-2*k*Delta_d)
-%     - 3-D n-D Lookup Tables for RAO_re [100x25x6], RAO_im [100x25x6],
-%       driftCoeff [100x25x3], summed along dims 1 & 2 via Sum of Elements
+% LEVEL-2 (2/4): Wave_Encounter_Kinematics (Ts = 0.10 s)
 % ==============================================================================
-function buildWaveDisturbance(p)
+function buildWaveKinematics(p)
 slx_clearSubsystem(p);
 
 add_block('simulink/Ports & Subsystems/In1', [p '/eta'], ...
@@ -146,16 +176,21 @@ add_block('simulink/Ports & Subsystems/In1', [p '/eta'], ...
 add_block('simulink/Ports & Subsystems/In1', [p '/nu'], ...
     'Port', '2', 'PortDimensions', '6', 'Position', [20 223 50 237]);
 
-% Sample states at RAO update rate Ts = 0.10 s
 add_block('simulink/Discrete/Zero-Order Hold', [p '/ZOH_eta'], ...
     'SampleTime', 'simParams.wave.Ts', 'Position', [80 105 115 135]);
 add_block('simulink/Discrete/Zero-Order Hold', [p '/ZOH_nu'], ...
     'SampleTime', 'simParams.wave.Ts', 'Position', [80 215 115 245]);
 
-add_block('simulink/Ports & Subsystems/Out1', [p '/tau_wave1'], ...
-    'Port', '1', 'PortDimensions', '6', 'Position', [1320 153 1350 167]);
-add_block('simulink/Ports & Subsystems/Out1', [p '/tau_wave2'], ...
-    'Port', '2', 'PortDimensions', '6', 'Position', [1320 433 1350 447]);
+add_block('simulink/Ports & Subsystems/Out1', [p '/beta_grid'], ...
+    'Port', '1', 'Position', [1190 333 1220 347]);
+add_block('simulink/Ports & Subsystems/Out1', [p '/att1_grid'], ...
+    'Port', '2', 'Position', [1190 53 1220 67]);
+add_block('simulink/Ports & Subsystems/Out1', [p '/att2_grid'], ...
+    'Port', '3', 'Position', [1190 103 1220 117]);
+add_block('simulink/Ports & Subsystems/Out1', [p '/cosPhase'], ...
+    'Port', '4', 'Position', [1190 183 1220 197]);
+add_block('simulink/Ports & Subsystems/Out1', [p '/sinPhase'], ...
+    'Port', '5', 'Position', [1190 233 1220 247]);
 
 % Extract z, att, psi, nu1
 add_block('simulink/Signal Routing/Selector', [p '/Sel_z'], ...
@@ -171,7 +206,7 @@ add_block('simulink/Signal Routing/Selector', [p '/Sel_nu1'], ...
     'NumberOfDimensions', '1', 'IndexMode', 'One-based', 'InputPortWidth', '6', ...
     'IndexOptions', 'Index vector (dialog)', 'Indices', '[1 2 3]', 'Position', [150 215 190 245]);
 
-% --- FORWARD GROUND SPEED U = [cos(psi), sin(psi)] * R(1:2,:) * nu1 ---
+% Forward ground speed U = [cos(psi), sin(psi)] * R(1:2,:) * nu1
 slx_addRzyx(p, 'Rzyx_Wave', [225 100 295 145]);
 add_block('simulink/Math Operations/Product', [p '/v_ned'], ...
     'Inputs', '**', 'Multiplication', 'Matrix(*)', 'Position', [330 115 365 160]);
@@ -181,11 +216,11 @@ add_block('simulink/Signal Routing/Selector', [p '/Sel_vNE'], ...
 add_block('simulink/Math Operations/Trigonometric Function', [p '/sc_psi'], ...
     'Operator', 'sincos', 'Position', [240 175 275 215]);
 add_block('simulink/Signal Routing/Mux', [p '/Mux_cs'], ...
-    'Inputs', '2', 'Position', [395 175 400 215]); % [cos(psi); sin(psi)]
+    'Inputs', '2', 'Position', [395 175 400 215]);
 add_block('simulink/Math Operations/Dot Product', [p '/Dot_U'], ...
     'Position', [465 140 500 180]);
 
-% --- RELATIVE DIRECTIONS beta_RAO [1 x 24] & GRID [100 x 24] ---
+% Relative directions beta_RAO [1 x 24] & Grid [100 x 24]
 add_block('simulink/Sources/Constant', [p '/Beta_Wave'], ...
     'Value', 'simParams.wave.beta_wave', 'Position', [225 265 315 290]);
 add_block('simulink/Math Operations/Sum', [p '/Beta_Rel'], ...
@@ -198,37 +233,34 @@ add_block('simulink/Math Operations/Sum', [p '/Beta_Plus_Mu'], ...
 add_block('simulink/Sources/Constant', [p '/TwoPi'], ...
     'Value', '2*pi', 'Position', [410 335 450 360]);
 add_block('simulink/Math Operations/Math Function', [p '/Beta_RAO'], ...
-    'Operator', 'mod', 'Position', [485 290 525 335]); % [1 x 24]
+    'Operator', 'mod', 'Position', [485 290 525 335]);
 
 add_block('simulink/Sources/Constant', [p '/Ones_nFreq'], ...
     'Value', 'simParams.wave.ones_nFreq_1', 'VectorParams1D', 'off', ...
     'Position', [475 370 565 395]);
 add_block('simulink/Math Operations/Product', [p '/Beta_RAO_Grid'], ...
     'Inputs', '**', 'Multiplication', 'Matrix(*)', ...
-    'Position', [600 320 640 365]); % [100 x 24]
+    'Position', [600 320 640 365]);
 
-% --- ENCOUNTER FREQUENCY Omega_e [100 x 24] & TRAPEZOIDAL PHASE ---
+% Encounter frequency Omega_e [100 x 24] & exact trapezoidal phase accumulation
 add_block('simulink/Math Operations/Trigonometric Function', [p '/Cos_Beta'], ...
-    'Operator', 'cos', 'Position', [560 225 595 255]); % [1 x 24]
+    'Operator', 'cos', 'Position', [560 225 595 255]);
 add_block('simulink/Sources/Constant', [p '/WaveNum'], ...
     'Value', 'simParams.wave.waveNumber', 'VectorParams1D', 'off', ...
-    'Position', [450 80 540 105]); % [100 x 1]
+    'Position', [450 80 540 105]);
 add_block('simulink/Math Operations/Product', [p '/k_U'], ...
     'Inputs', '**', 'Multiplication', 'Element-wise(.*)', ...
-    'Position', [565 130 595 170]); % [100 x 1]
+    'Position', [565 130 595 170]);
 add_block('simulink/Math Operations/Product', [p '/Doppler_Shift'], ...
     'Inputs', '**', 'Multiplication', 'Matrix(*)', ...
-    'Position', [635 155 675 205]); % [100 x 24]
+    'Position', [635 155 675 205]);
 add_block('simulink/Sources/Constant', [p '/Omega_Grid'], ...
     'Value', 'simParams.wave.Omega_grid', 'VectorParams1D', 'off', ...
-    'Position', [585 90 675 115]); % [100 x 24]
+    'Position', [585 90 675 115]);
 add_block('simulink/Math Operations/Sum', [p '/Omega_e'], ...
     'IconShape', 'rectangular', 'Inputs', '+-', ...
-    'Position', [715 130 745 180]); % [100 x 24]
+    'Position', [715 130 745 180]);
 
-% Exact trapezoidal accumulation matching waveEncounterPhase.m:
-%   t = 0:   phase(0) = randomPhases
-%   t >= Ts: phase(k) = phase(k-1) + (Ts/2)*(Omega_e(k-1) + Omega_e(k))
 add_block('simulink/Discrete/Unit Delay', [p '/Delay_Omega_e'], ...
     'InitialCondition', 'simParams.wave.zeros_grid', ...
     'SampleTime', 'simParams.wave.Ts', 'Position', [775 200 810 230]);
@@ -247,11 +279,10 @@ add_block('simulink/Math Operations/Sum', [p '/Phase_Accum'], ...
 add_block('simulink/Discrete/Unit Delay', [p '/Delay_Phase'], ...
     'InitialCondition', 'simParams.wave.randomPhases', ...
     'SampleTime', 'simParams.wave.Ts', 'Position', [1030 220 1065 250]);
-
 add_block('simulink/Math Operations/Trigonometric Function', [p '/SinCos_Phase'], ...
-    'Operator', 'sincos', 'Position', [1095 150 1130 200]); % 1=sin, 2=cos
+    'Operator', 'sincos', 'Position', [1095 150 1130 200]);
 
-% --- DEPTH ATTENUATION [100 x 24] ---
+% Depth attenuation [100 x 24]
 add_block('simulink/Sources/Constant', [p '/RefDepth'], ...
     'Value', 'simParams.wave.raoReferenceDepth', 'Position', [225 10 325 34]);
 add_block('simulink/Math Operations/Sum', [p '/DepthDiff'], ...
@@ -263,26 +294,14 @@ add_block('simulink/Math Operations/Gain', [p '/Neg_k'], ...
 add_block('simulink/Math Operations/Product', [p '/Neg_k_dz'], ...
     'Inputs', '**', 'Multiplication', 'Element-wise(.*)', 'Position', [645 30 675 70]);
 add_block('simulink/Math Operations/Math Function', [p '/Exp_Att1'], ...
-    'Operator', 'exp', 'Position', [705 35 740 65]); % [100 x 1]
+    'Operator', 'exp', 'Position', [705 35 740 65]);
 add_block('simulink/Sources/Constant', [p '/Ones_nDir'], ...
     'Value', 'simParams.wave.ones_1_nDir', 'VectorParams1D', 'off', ...
-    'Position', [700 85 780 110]); % [1 x 24]
+    'Position', [700 85 780 110]);
 add_block('simulink/Math Operations/Product', [p '/Att1_Grid'], ...
-    'Inputs', '**', 'Multiplication', 'Matrix(*)', 'Position', [810 40 850 85]); % [100 x 24]
+    'Inputs', '**', 'Multiplication', 'Matrix(*)', 'Position', [810 40 850 85]);
 add_block('simulink/Math Operations/Math Function', [p '/Att2_Grid'], ...
-    'Operator', 'square', 'Position', [880 75 915 105]); % [100 x 24]
-
-% --- 1ST-ORDER WAVE FORCE (3-D Tensor Lookup across all 6 DOFs at once) ---
-f1Path = [p '/Wave_Force_1stOrder'];
-add_block('simulink/Ports & Subsystems/Subsystem', f1Path, ...
-    'Position', [1175 110 1290 215], 'BackgroundColor', 'yellow');
-buildWaveForce1stOrder(f1Path);
-
-% --- 2ND-ORDER MEAN DRIFT FORCE (3-D Tensor Lookup across DOFs 1, 2, 6) ---
-f2Path = [p '/Wave_Drift_2ndOrder'];
-add_block('simulink/Ports & Subsystems/Subsystem', f2Path, ...
-    'Position', [1175 390 1290 485], 'BackgroundColor', 'yellow');
-buildWaveDrift2ndOrder(f2Path);
+    'Operator', 'square', 'Position', [885 95 920 125]);
 
 % Wiring
 add_line(p, 'eta/1',     'ZOH_eta/1');
@@ -292,28 +311,25 @@ add_line(p, 'ZOH_eta/1', 'Sel_att/1', 'autorouting', 'on');
 add_line(p, 'ZOH_eta/1', 'Sel_psi/1', 'autorouting', 'on');
 add_line(p, 'ZOH_nu/1',  'Sel_nu1/1', 'autorouting', 'on');
 
-% U
 add_line(p, 'Sel_att/1',   'Rzyx_Wave/1');
 add_line(p, 'Rzyx_Wave/1', 'v_ned/1',   'autorouting', 'on');
 add_line(p, 'Sel_nu1/1',   'v_ned/2',   'autorouting', 'on');
 add_line(p, 'v_ned/1',     'Sel_vNE/1');
 add_line(p, 'Sel_psi/1',   'sc_psi/1',  'autorouting', 'on');
-add_line(p, 'sc_psi/2',    'Mux_cs/1',  'autorouting', 'on'); % cos(psi)
-add_line(p, 'sc_psi/1',    'Mux_cs/2',  'autorouting', 'on'); % sin(psi)
+add_line(p, 'sc_psi/2',    'Mux_cs/1',  'autorouting', 'on');
+add_line(p, 'sc_psi/1',    'Mux_cs/2',  'autorouting', 'on');
 add_line(p, 'Sel_vNE/1',   'Dot_U/1',   'autorouting', 'on');
 add_line(p, 'Mux_cs/1',    'Dot_U/2',   'autorouting', 'on');
 
-% beta_RAO & Beta_RAO_Grid
-add_line(p, 'Beta_Wave/1',     'Beta_Rel/1',       'autorouting', 'on');
-add_line(p, 'Sel_psi/1',       'Beta_Rel/2',       'autorouting', 'on');
-add_line(p, 'Beta_Rel/1',      'Beta_Plus_Mu/1',   'autorouting', 'on');
-add_line(p, 'Mu_Row/1',        'Beta_Plus_Mu/2',   'autorouting', 'on');
-add_line(p, 'Beta_Plus_Mu/1',  'Beta_RAO/1',       'autorouting', 'on');
-add_line(p, 'TwoPi/1',         'Beta_RAO/2',       'autorouting', 'on');
-add_line(p, 'Ones_nFreq/1',    'Beta_RAO_Grid/1',  'autorouting', 'on');
-add_line(p, 'Beta_RAO/1',      'Beta_RAO_Grid/2',  'autorouting', 'on');
+add_line(p, 'Beta_Wave/1',     'Beta_Rel/1',      'autorouting', 'on');
+add_line(p, 'Sel_psi/1',       'Beta_Rel/2',      'autorouting', 'on');
+add_line(p, 'Beta_Rel/1',      'Beta_Plus_Mu/1',  'autorouting', 'on');
+add_line(p, 'Mu_Row/1',        'Beta_Plus_Mu/2',  'autorouting', 'on');
+add_line(p, 'Beta_Plus_Mu/1',  'Beta_RAO/1',      'autorouting', 'on');
+add_line(p, 'TwoPi/1',         'Beta_RAO/2',      'autorouting', 'on');
+add_line(p, 'Ones_nFreq/1',    'Beta_RAO_Grid/1', 'autorouting', 'on');
+add_line(p, 'Beta_RAO/1',      'Beta_RAO_Grid/2', 'autorouting', 'on');
 
-% Omega_e & trapezoidal phase
 add_line(p, 'Beta_RAO/1',       'Cos_Beta/1',      'autorouting', 'on');
 add_line(p, 'WaveNum/1',        'k_U/1',           'autorouting', 'on');
 add_line(p, 'Dot_U/1',          'k_U/2',           'autorouting', 'on');
@@ -333,7 +349,6 @@ add_line(p, 'Delta_Phase/1',    'Phase_Accum/2',   'autorouting', 'on');
 add_line(p, 'Phase_Accum/1',    'Delay_Phase/1',   'autorouting', 'on');
 add_line(p, 'Phase_Accum/1',    'SinCos_Phase/1',  'autorouting', 'on');
 
-% Depth attenuation
 add_line(p, 'Sel_z/1',     'DepthDiff/1', 'autorouting', 'on');
 add_line(p, 'RefDepth/1',  'DepthDiff/2', 'autorouting', 'on');
 add_line(p, 'DepthDiff/1', 'DepthInc/1',  'autorouting', 'on');
@@ -345,20 +360,23 @@ add_line(p, 'Exp_Att1/1',  'Att1_Grid/1', 'autorouting', 'on');
 add_line(p, 'Ones_nDir/1', 'Att1_Grid/2', 'autorouting', 'on');
 add_line(p, 'Att1_Grid/1', 'Att2_Grid/1', 'autorouting', 'on');
 
-% Connect 1st-order & 2nd-order sub-blocks
-add_line(p, 'Beta_RAO_Grid/1', 'Wave_Force_1stOrder/1', 'autorouting', 'on');
-add_line(p, 'Att1_Grid/1',     'Wave_Force_1stOrder/2', 'autorouting', 'on');
-add_line(p, 'SinCos_Phase/2',  'Wave_Force_1stOrder/3', 'autorouting', 'on'); % cosPhase
-add_line(p, 'SinCos_Phase/1',  'Wave_Force_1stOrder/4', 'autorouting', 'on'); % sinPhase
-add_line(p, 'Wave_Force_1stOrder/1', 'tau_wave1/1');
+add_line(p, 'Beta_RAO_Grid/1', 'beta_grid/1', 'autorouting', 'on');
+add_line(p, 'Att1_Grid/1',     'att1_grid/1', 'autorouting', 'on');
+add_line(p, 'Att2_Grid/1',     'att2_grid/1', 'autorouting', 'on');
+add_line(p, 'SinCos_Phase/2',  'cosPhase/1',  'autorouting', 'on');
+add_line(p, 'SinCos_Phase/1',  'sinPhase/1',  'autorouting', 'on');
 
-add_line(p, 'Beta_RAO_Grid/1', 'Wave_Drift_2ndOrder/1', 'autorouting', 'on');
-add_line(p, 'Att2_Grid/1',     'Wave_Drift_2ndOrder/2', 'autorouting', 'on');
-add_line(p, 'Wave_Drift_2ndOrder/1', 'tau_wave2/1');
+slx_addAnnotation(p, ...
+    sprintf(['【2级子模块】波浪遭遇运动学与深度衰减 (Wave_Encounter_Kinematics, Ts = 0.10 s)\n' ...
+             '公式 (100 频率 × 24 方向矩阵并行运算):\n' ...
+             '  U = [cosψ, sinψ]·R(1:2,:)·ν₁,   β_RAO = mod(β_wave - ψ + μ, 2π)\n' ...
+             '  Ω_e = Ω - (Ω²/g)·U·cos(β_RAO),  Φ[k] = Φ[k-1] + (Ts/2)·(Ω_e[k-1] + Ω_e[k])\n' ...
+             '  att₁ = exp(-k·max(z - z_ref, 0)),  att₂ = att₁²,  k = Ω²/g']), ...
+    [20 -105], 'white');
 end
 
 % ==============================================================================
-% SUB-BUILDER 2A: Wave_Force_1stOrder (All 6 DOFs in parallel 3-D tensor ops)
+% LEVEL-2 (3/4): Wave_Force_1stOrder_RAO (3-D Tensor LUT)
 % ==============================================================================
 function buildWaveForce1stOrder(p)
 slx_clearSubsystem(p);
@@ -374,7 +392,6 @@ add_block('simulink/Ports & Subsystems/In1', [p '/sinPhase'], ...
 add_block('simulink/Ports & Subsystems/Out1', [p '/tau_wave1'], ...
     'Port', '1', 'PortDimensions', '6', 'Position', [840 183 870 197]);
 
-% Pre-multiply 2-D weights: W_cos = att1 .* Amp .* cosPhase, W_sin = att1 .* Amp .* sinPhase
 add_block('simulink/Sources/Constant', [p '/Amp'], ...
     'Value', 'simParams.wave.Amp', 'VectorParams1D', 'off', ...
     'Position', [75 235 160 260]);
@@ -385,7 +402,6 @@ add_block('simulink/Math Operations/Product', [p '/W_sin_2d'], ...
     'Inputs', '***', 'Multiplication', 'Element-wise(.*)', ...
     'Position', [205 310 235 365]);
 
-% Broadcast [100x24] -> [100x24x6] along dim 3 via Matrix Concatenate
 add_block('simulink/Math Operations/Matrix Concatenate', [p '/Stack_beta'], ...
     'NumInputs', '6', 'Mode', 'Multidimensional array', 'ConcatenateDimension', '3', ...
     'Position', [150 55 185 135]);
@@ -396,7 +412,6 @@ add_block('simulink/Math Operations/Matrix Concatenate', [p '/Stack_Wsin'], ...
     'NumInputs', '6', 'Mode', 'Multidimensional array', 'ConcatenateDimension', '3', ...
     'Position', [290 310 325 390]);
 
-% Constant 3-D index grids for 3-D Lookup Tables
 add_block('simulink/Sources/Constant', [p '/FreqIdx6'], ...
     'Value', 'simParams.wave.freqIdx_6', 'VectorParams1D', 'off', ...
     'Position', [150 10 250 35]);
@@ -404,7 +419,6 @@ add_block('simulink/Sources/Constant', [p '/DofIdx6'], ...
     'Value', 'simParams.wave.dofIdx_6', 'VectorParams1D', 'off', ...
     'Position', [150 155 250 180]);
 
-% 3-D Lookup Tables: RAO_re & RAO_im [100 x 25 x 6] -> [100 x 24 x 6]
 add_block('simulink/Lookup Tables/n-D Lookup Table', [p '/LUT_RAO_re'], ...
     'NumberOfTableDimensions', '3', ...
     'BreakpointsForDimension1', '1:simParams.wave.nFreq', ...
@@ -422,7 +436,6 @@ add_block('simulink/Lookup Tables/n-D Lookup Table', [p '/LUT_RAO_im'], ...
     'InterpMethod', 'Linear point-slope', 'ExtrapMethod', 'Clip', ...
     'Position', [370 135 455 205]);
 
-% forceComponents = RAO_re .* W_cos - RAO_im .* W_sin  [100 x 24 x 6]
 add_block('simulink/Math Operations/Product', [p '/Re_Term'], ...
     'Inputs', '**', 'Multiplication', 'Element-wise(.*)', ...
     'Position', [505 110 535 150]);
@@ -433,7 +446,6 @@ add_block('simulink/Math Operations/Sum', [p '/Net_Force_3d'], ...
     'IconShape', 'rectangular', 'Inputs', '+-', ...
     'Position', [580 165 610 215]);
 
-% Reduce dims 1 & 2 -> [1 x 1 x 6] -> 1-D vector (6)
 add_block('simulink/Math Operations/Sum of Elements', [p '/Sum_Freq'], ...
     'Inputs', '+', 'CollapseMode', 'Specified dimension', 'CollapseDim', '1', ...
     'Position', [645 170 680 210]);
@@ -443,11 +455,9 @@ add_block('simulink/Math Operations/Sum of Elements', [p '/Sum_Dir'], ...
 add_block('simulink/Math Operations/Reshape', [p '/To_6x1'], ...
     'OutputDimensionality', '1-D array', 'Position', [775 175 815 205]);
 
-% Wiring
 add_line(p, 'att1_grid/1', 'W_cos_2d/1', 'autorouting', 'on');
 add_line(p, 'Amp/1',       'W_cos_2d/2', 'autorouting', 'on');
 add_line(p, 'cosPhase/1',  'W_cos_2d/3', 'autorouting', 'on');
-
 add_line(p, 'att1_grid/1', 'W_sin_2d/1', 'autorouting', 'on');
 add_line(p, 'Amp/1',       'W_sin_2d/2', 'autorouting', 'on');
 add_line(p, 'sinPhase/1',  'W_sin_2d/3', 'autorouting', 'on');
@@ -461,26 +471,30 @@ end
 add_line(p, 'FreqIdx6/1',   'LUT_RAO_re/1', 'autorouting', 'on');
 add_line(p, 'Stack_beta/1', 'LUT_RAO_re/2', 'autorouting', 'on');
 add_line(p, 'DofIdx6/1',    'LUT_RAO_re/3', 'autorouting', 'on');
-
 add_line(p, 'FreqIdx6/1',   'LUT_RAO_im/1', 'autorouting', 'on');
 add_line(p, 'Stack_beta/1', 'LUT_RAO_im/2', 'autorouting', 'on');
 add_line(p, 'DofIdx6/1',    'LUT_RAO_im/3', 'autorouting', 'on');
 
-add_line(p, 'LUT_RAO_re/1', 'Re_Term/1', 'autorouting', 'on');
-add_line(p, 'Stack_Wcos/1', 'Re_Term/2', 'autorouting', 'on');
-add_line(p, 'LUT_RAO_im/1', 'Im_Term/1', 'autorouting', 'on');
-add_line(p, 'Stack_Wsin/1', 'Im_Term/2', 'autorouting', 'on');
-
+add_line(p, 'LUT_RAO_re/1',   'Re_Term/1',      'autorouting', 'on');
+add_line(p, 'Stack_Wcos/1',   'Re_Term/2',      'autorouting', 'on');
+add_line(p, 'LUT_RAO_im/1',   'Im_Term/1',      'autorouting', 'on');
+add_line(p, 'Stack_Wsin/1',   'Im_Term/2',      'autorouting', 'on');
 add_line(p, 'Re_Term/1',      'Net_Force_3d/1', 'autorouting', 'on');
 add_line(p, 'Im_Term/1',      'Net_Force_3d/2', 'autorouting', 'on');
 add_line(p, 'Net_Force_3d/1', 'Sum_Freq/1');
 add_line(p, 'Sum_Freq/1',     'Sum_Dir/1');
 add_line(p, 'Sum_Dir/1',      'To_6x1/1');
 add_line(p, 'To_6x1/1',       'tau_wave1/1');
+
+slx_addAnnotation(p, ...
+    sprintf(['【2级子模块】一阶波浪力 3D 张量 RAO 合成 (Wave_Force_1stOrder_RAO, Fossen 2027 Eq. 10.96)\n' ...
+             '公式 (6 自由度并行张量查表 [100 × 24 × 6]):\n' ...
+             '  τ_wave1(i) = Σ_ω Σ_μ att₁(ω)·Amp(ω,μ)·[Re{RAO_i(ω,β)}·cos(Φ) - Im{RAO_i(ω,β)}·sin(Φ)]']), ...
+    [20 -85], 'white');
 end
 
 % ==============================================================================
-% SUB-BUILDER 2B: Wave_Drift_2ndOrder (DOFs 1, 2, 6 -> 6x1 via P_126 matrix)
+% LEVEL-2 (4/4): Wave_Drift_2ndOrder_RAO (3-D Tensor LUT + P_126 Matrix)
 % ==============================================================================
 function buildWaveDrift2ndOrder(p)
 slx_clearSubsystem(p);
@@ -537,7 +551,6 @@ add_block('simulink/Math Operations/Gain', [p '/Map_126'], ...
     'Gain', 'simParams.wave.P_126', 'Multiplication', 'Matrix(K*u)', ...
     'Position', [745 130 795 170]);
 
-% Wiring
 add_line(p, 'att2_grid/1', 'W_drift_2d/1', 'autorouting', 'on');
 add_line(p, 'AmpSq/1',     'W_drift_2d/2', 'autorouting', 'on');
 for k = 1:3
@@ -556,4 +569,11 @@ add_line(p, 'Sum_Freq/1',     'Sum_Dir/1');
 add_line(p, 'Sum_Dir/1',      'To_3x1/1');
 add_line(p, 'To_3x1/1',       'Map_126/1');
 add_line(p, 'Map_126/1',      'tau_wave2/1');
+
+slx_addAnnotation(p, ...
+    sprintf(['【2级子模块】二阶平均波浪漂移力 (Wave_Drift_2ndOrder_RAO)\n' ...
+             '公式 (纵荡/横荡/艏摇 [1, 2, 6] 轴并行查表 [100 × 24 × 3]):\n' ...
+             '  τ_drift(j) = Σ_ω Σ_μ att₂(ω) · H_drift(j, ω, β) · Amp(ω,μ)²\n' ...
+             '  τ_wave2    = P₁₂₆ · τ_drift  (映射到 6×1 广义力向量)']), ...
+    [20 -95], 'white');
 end
