@@ -210,19 +210,21 @@ nFreq = numel(waveModel.Omega);
 nDir = numel(waveModel.mu);
 nAng = numel(waveModel.raoAngles);
 
-RAO_re_3d = zeros(nFreq, nAng, 6);
-RAO_im_3d = zeros(nFreq, nAng, 6);
+RAO_re_2d = zeros(6 * nFreq, nAng);
+RAO_im_2d = zeros(6 * nFreq, nAng);
 for dof = 1:6
-    RAO_re_3d(:, :, dof) = waveModel.RAO_re{dof};
-    RAO_im_3d(:, :, dof) = waveModel.RAO_im{dof};
+    rows = (dof - 1) * nFreq + (1:nFreq);
+    RAO_re_2d(rows, :) = waveModel.RAO_re{dof};
+    RAO_im_2d(rows, :) = waveModel.RAO_im{dof};
 end
 
-driftCoeff_3d = zeros(nFreq, nAng, 3);
+driftCoeff_2d = zeros(3 * nFreq, nAng);
 for j = 1:3
-    driftCoeff_3d(:, :, j) = waveModel.driftCoeff{j};
+    rows = (j - 1) * nFreq + (1:nFreq);
+    driftCoeff_2d(rows, :) = waveModel.driftCoeff{j};
 end
 
-freqGrid_2d = repmat((1:nFreq)', 1, nDir);
+dTheta = waveModel.raoAngles(2) - waveModel.raoAngles(1);
 
 simParams.wave.Ts = RAO_update_period;
 simParams.wave.halfTs = 0.5 * RAO_update_period;
@@ -239,17 +241,18 @@ simParams.wave.randomPhases = waveModel.randomPhases;            % [nFreq x nDir
 simParams.wave.zeros_grid = zeros(nFreq, nDir);                  % [nFreq x nDir]
 simParams.wave.ones_nFreq_1 = ones(nFreq, 1);                    % [nFreq x 1]
 simParams.wave.ones_1_nDir = ones(1, nDir);                      % [1 x nDir]
+simParams.wave.ones_6nFreq_1 = ones(6 * nFreq, 1);               % [6*nFreq x 1]
+simParams.wave.ones_3nFreq_1 = ones(3 * nFreq, 1);               % [3*nFreq x 1]
 simParams.wave.raoAngles = waveModel.raoAngles(:);               % [nAng x 1]
+simParams.wave.dTheta = dTheta;
+simParams.wave.inv_dTheta = 1 / dTheta;
+simParams.wave.maxAngIdx0 = nAng - 2;                            % max 0-based floor index
 simParams.wave.raoReferenceDepth = waveModel.raoReferenceDepth;
-simParams.wave.RAO_re = RAO_re_3d;                               % [nFreq x nAng x 6]
-simParams.wave.RAO_im = RAO_im_3d;                               % [nFreq x nAng x 6]
-simParams.wave.driftCoeff = driftCoeff_3d;                       % [nFreq x nAng x 3]
+simParams.wave.RAO_re_2d = RAO_re_2d;                            % [6*nFreq x nAng]
+simParams.wave.RAO_im_2d = RAO_im_2d;                            % [6*nFreq x nAng]
+simParams.wave.driftCoeff_2d = driftCoeff_2d;                    % [3*nFreq x nAng]
 simParams.wave.nFreq = nFreq;
 simParams.wave.nDir = nDir;
-simParams.wave.freqIdx_6 = repmat(freqGrid_2d, 1, 1, 6);         % [nFreq x nDir x 6]
-simParams.wave.dofIdx_6 = repmat(reshape(1:6, 1, 1, 6), nFreq, nDir, 1);
-simParams.wave.freqIdx_3 = repmat(freqGrid_2d, 1, 1, 3);         % [nFreq x nDir x 3]
-simParams.wave.dofIdx_3 = repmat(reshape(1:3, 1, 1, 3), nFreq, nDir, 1);
 simParams.wave.P_126 = [1 0 0; 0 1 0; 0 0 0; 0 0 0; 0 0 0; 0 0 1]; % [6 x 3]
 
 % Export to base workspace for Simulink block parameters
