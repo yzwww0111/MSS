@@ -395,6 +395,13 @@ ts   = elem.Values;
 t_s  = ts.Time(:);
 raw  = ts.Data;
 
+if numel(t_s) == 1
+    % Constant block (SampleTime = Inf) logs a single sample at t = 0
+    row = reshape(raw, 1, []);
+    mat = repmat(row, numel(t_target), 1);
+    return;
+end
+
 if ndims(raw) == 3
     % [M x 1 x N] -> [N x M]
     mat = permute(raw, [3 1 2]);
