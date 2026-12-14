@@ -18,8 +18,6 @@ l1Dir   = fullfile(thisDir, 'testbenches', 'level1');
 l2Dir   = fullfile(thisDir, 'testbenches', 'level2');
 addpath(thisDir);
 addpath(fullfile(thisDir, 'builders'));
-addpath(l1Dir);
-addpath(l2Dir);
 
 % Build models automatically if not yet generated locally
 if ~exist(fullfile(thisDir, 'SIMblueROV2_System.slx'), 'file') || ...
@@ -27,6 +25,8 @@ if ~exist(fullfile(thisDir, 'SIMblueROV2_System.slx'), 'file') || ...
    ~exist(fullfile(l2Dir, 'test_L2_Depth_Reference.slx'), 'file')
     build_all_SIMblueROV2(false);
 end
+addpath(l1Dir);
+addpath(l2Dir);
 
 simParams = init_SIMblueROV2();
 
