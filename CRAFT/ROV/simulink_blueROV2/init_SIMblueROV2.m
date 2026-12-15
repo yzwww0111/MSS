@@ -170,6 +170,8 @@ simParams.ctrl.D33 = vessel.D(3,3);
 simParams.ctrl.Kp_psi = Kp_psi;
 simParams.ctrl.Kd_psi = Kd_psi;
 simParams.ctrl.Ki_psi = Ki_psi;
+simParams.ctrl.K_tau3 = [netBuoyancy, vessel.D(3,3), 2.0 * vessel.M(3,3)]; % [1x3] matrix gain
+simParams.ctrl.K_pid_psi = -[Kp_psi, Kd_psi, Ki_psi];                      % [1x3] matrix gain
 
 % ------------------------------------------------------------------------------
 % 8. REFERENCE & ALOS GUIDANCE CONSTANTS
