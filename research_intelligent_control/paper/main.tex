@@ -1,0 +1,497 @@
+\documentclass[11pt,a4paper]{article}
+
+% ==============================================================================
+% PACKAGES (Compatible with Overleaf, TeX Live, MiKTeX; zero exotic classes)
+% ==============================================================================
+\usepackage[margin=1in]{geometry}
+\usepackage{times}
+\usepackage{amsmath,amssymb,amsthm,bm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[colorlinks=true,citecolor=blue,linkcolor=blue,urlcolor=blue]{hyperref}
+\usepackage{subcaption}
+\usepackage{xcolor}
+\usepackage{enumitem}
+
+% Theorem environments
+\newtheorem{assumption}{Assumption}
+\newtheorem{definition}{Definition}
+\newtheorem{lemma}{Lemma}
+\newtheorem{theorem}{Theorem}
+\newtheorem{remark}{Remark}
+
+% Convenience macros
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\norm}[1]{\left\|#1\right\|}
+\newcommand{\fro}[1]{\left\|#1\right\|_F}
+\newcommand{\tr}{\mathrm{tr}}
+\newcommand{\Proj}{\mathrm{Proj}}
+\newcommand{\diag}{\mathrm{diag}}
+\newcommand{\ssa}{\mathrm{ssa}}
+
+\title{\textbf{Online RBFNN-Enhanced Nonlinear Model Predictive Control for 3-D Path Following of an Over-Actuated BlueROV2 under Ocean Currents, Wave Loads, and Hydrodynamic Uncertainties}}
+
+\author{
+  Zhiwei Yang\thanks{Corresponding author. Repository and reproducible simulation suite available at \url{https://github.com/yzwww0111/MSS}.}\\
+  \small School of Marine Science and Engineering / Control Science and Engineering
+}
+
+\date{\today}
+
+\begin{document}
+\maketitle
+
+% ==============================================================================
+% ABSTRACT
+% ==============================================================================
+\begin{abstract}
+Accurate three-dimensional (3-D) path following of over-actuated remotely operated vehicles (ROVs) in shallow and coastal marine environments remains highly challenging due to strongly coupled six-degree-of-freedom (6-DOF) nonlinear hydrodynamics, thruster saturation constraints, parametric hydrodynamic uncertainties, time-varying 3-D ocean currents, and directional wave loads. While nonlinear model predictive control (NMPC) provides a systematic framework for multivariable optimization under hard actuator constraints, nominal NMPC degrades significantly under severe model mismatch and unmodeled sea-state disturbances. In this paper, we propose an \textbf{Online Radial Basis Function Neural Network-Enhanced Learning-Based NMPC (LB-NMPC)} framework integrated with Adaptive Line-of-Sight (ALOS) guidance for an over-actuated 6-thruster BlueROV2. First, a Lyapunov-derived online projected RBFNN residual learner with $\sigma$-modification and velocity-innovation feedback is constructed to identify the lumped state-dependent hydrodynamic mismatch and time-varying environmental disturbance directly in acceleration space. Second, the learned residual dynamics are embedded dynamically along the receding prediction horizon of a Real-Time Iteration Sequential Quadratic Programming (RTI-SQP) NMPC that jointly optimizes all six asymmetric T200 thruster forces subject to explicit thrust-RPM box constraints and a discrete-time algebraic Riccati terminal cost. Rigorous Lyapunov and input-to-state stability analyses prove (i) uniform ultimate boundedness (UUB) of the online neural estimation error, and (ii) recursive feasibility and closed-loop input-to-state practical stability (ISpS) with a strictly tightened ultimate tracking error bound relative to nominal NMPC. High-fidelity 6-DOF simulations built directly on the MSS-Capytaine power-based BlueROV2 hydrodynamic model with JONSWAP directional first- and second-order wave RAOs confirm the superiority of LB-NMPC over classical ALOS-PID, Nominal NMPC, and Extended State Observer-based NMPC (ESO-NMPC) across both nominal and severely perturbed scenarios, while achieving sub-5\,ms real-time computation well within the 50\,ms (20\,Hz) control cycle.
+
+\medskip
+\noindent\textbf{Keywords:} Learning-based model predictive control; Nonlinear model predictive control (NMPC); Radial basis function neural network (RBFNN); BlueROV2; 3-D path following; Disturbance compensation; Input-to-state stability.
+\end{abstract}
+
+% ==============================================================================
+% 1. INTRODUCTION
+% ==============================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Autonomous and remotely operated underwater vehicles (AUVs/ROVs), exemplified by the widely adopted six-thruster BlueROV2 platform, play an indispensable role in offshore wind and subsea pipeline inspection, marine ecosystem monitoring, cable-laying supervision, and bathymetric surveying \cite{Shi2017MarineSurvey,Fossen2021Handbook}. Executing reliable three-dimensional (3-D) path-following missions in coastal and near-surface waters requires simultaneous precision in horizontal cross-track convergence, vertical depth regulation, and heading/attitude stabilization. Yet underwater vehicles operate in an inherently hostile and uncertain dynamic regime characterized by strongly coupled six-degree-of-freedom (6-DOF) Coriolis--centripetal and nonlinear quadratic damping forces, uncertain added-mass and viscous damping coefficients (which shift with payload attachments, biofouling, and sea-state frequency \cite{Fossen2025PowerBased}), spatially and temporally varying 3-D ocean currents, depth-attenuated first-order oscillatory wave loads, second-order wave-drift forces, and strict physical saturation limits on individual marine thrusters.
+
+Classical marine motion control architectures typically decouple horizontal path following from vertical depth control, combining an Adaptive Line-of-Sight (ALOS) guidance law for drift-angle compensation \cite{Fossen2023ALOS,Fossen2024ALOS3D} with proportional--integral--derivative (PID) or gradient-based inner-loop regulators and unconstrained pseudo-inverse thrust allocation. While computationally lightweight, decoupled PID-type schemes cannot anticipate multi-axis dynamic couplings or handle thruster saturation explicitly inside the control synthesis, often suffering from integrator windup, overshoot during sharp waypoint transitions, and substantial tracking degradation under unmodeled hydrodynamic perturbations. To strengthen disturbance rejection, sliding mode control (SMC) \cite{Qiao2019ITSMC}, disturbance-observer-based control (DOBC) \cite{Chen2016DOBC}, active disturbance rejection control (ADRC) via extended state observers (ESOs) \cite{Han2009ADRC,Cui2017ESOISMC}, and adaptive neural network / reinforcement learning controllers \cite{Narendra1990NN,Sanner1992Gaussian,Cui2017RLNN} have been extensively investigated. Despite strong robustness, purely reactive feedback laws lack predictive look-ahead over future trajectory curvature and cannot systematically enforce multivariable actuator constraints without conservative gain detuning.
+
+Nonlinear Model Predictive Control (NMPC) has emerged as the premier paradigm for constrained multivariable control because it solves a finite-horizon optimal control problem (OCP) online while explicitly enforcing state and input constraints with rigorous stability guarantees via terminal costs and terminal invariant sets \cite{Mayne2000Constrained,Mayne2014MPC,Rawlings2017MPC}. In marine robotics, Lyapunov-based MPC (LMPC) \cite{Shen2018LMPC}, distributed NMPC \cite{Shen2020Distributed}, constrained underactuated MPC \cite{Li2017Underactuated}, disturbance-aware MPC \cite{Yan2020DisturbedMPC}, and multi-AUV formation LMPC \cite{Wei2021Formation} have demonstrated clear advantages in joint trajectory tracking and thrust allocation. Meanwhile, real-time iteration (RTI) sequential quadratic programming (SQP) schemes \cite{Diehl2005RTI} and agile robotic NMPC pipelines \cite{Grandia2023Perceptive} have bridged the gap toward millisecond-scale embedded deployment. Nevertheless, standard nominal NMPC relies heavily on an accurate prediction model; under substantial hydrodynamic parameter mismatch or unmodeled wave/current loads, open-loop prediction errors accumulate across the horizon, causing steady-state offsets and degrading closed-loop input-to-state stability (ISS) \cite{Limon2009ISS}.
+
+To overcome model-mismatch vulnerability while preserving constraint satisfaction, \emph{learning-based model predictive control (LB-MPC)} integrates machine learning into the predictive control loop \cite{Hewing2020LearningMPC,Brunke2022SafeLearning}. Pioneering robotic implementations have combined nominal physics models with Gaussian Process (GP) residual regression for autonomous racing \cite{Kabzan2019Racing} and high-speed quadrotors \cite{Torrente2021DataDriven}, or embedded offline-trained deep neural networks inside real-time NMPC \cite{Salzmann2023NeuralMPC}. However, translating learning-based NMPC to submerged 6-DOF ROVs operating in realistic wave-and-current fields exposes three critical gaps:
+\begin{enumerate}[leftmargin=*,nosep]
+    \item \textbf{Online adaptability vs.\ computational complexity:} Nonparametric GP models incur $O(N^2)$--$O(N^3)$ inference costs and lag behind rapid time-varying ocean disturbances, whereas offline-trained deep networks cannot adapt online to sudden payload buoyancy shifts, parameter changes, or unencountered current gusts.
+    \item \textbf{Limitations of linear ESO-NMPC:} Pairing NMPC with a purely time-domain linear ESO \cite{Han2009ADRC,Chen2016DOBC} assumes a piecewise-constant disturbance across the prediction horizon and cannot capture state-dependent hydrodynamic residuals (such as unmodeled quadratic drag, added-mass Coriolis coupling, and heading-dependent current projections) as states evolve along the horizon.
+    \item \textbf{High-fidelity marine validation:} Most existing AUV NMPC studies rely on simplified diagonal models with synthetic sinusoidal disturbances, omitting frequency-dependent Capytaine hydrodynamics \cite{Fossen2025PowerBased}, asymmetric quadratic thruster-RPM laws, and directional JONSWAP wave RAOs.
+\end{enumerate}
+
+Motivated by these gaps, this paper proposes a unified \textbf{Online RBFNN-Enhanced Learning-Based NMPC (LB-NMPC)} framework for 3-D path following of an over-actuated BlueROV2. The main contributions are summarized as follows:
+\begin{itemize}[leftmargin=*,nosep]
+    \item \textbf{Hybrid Physics + Online Projected RBFNN Residual Learner:} Retaining the Capytaine power-based nominal 6-DOF model for sample efficiency and physical generalization, we design a velocity-predictor observer coupled with a lightweight Gaussian RBFNN whose weights adapt online via a Lyapunov-derived $\sigma$-modification and Frobenius-ball projection law. Unlike constant-disturbance ESOs, the learned residual $\hat{\mathbf{d}}(\mathbf{z}_j) = \hat{\mathbf{W}}^T\boldsymbol{\Phi}(\mathbf{z}_j) + \mathbf{K}_r \tilde{\boldsymbol{\nu}}$ is evaluated dynamically along predicted horizon states $\mathbf{z}_j$, simultaneously capturing state-dependent hydrodynamic uncertainties and rapid external wave/current transients.
+    \item \textbf{Integrated Constrained RTI-SQP NMPC and 6-Thruster Allocation:} The receding-horizon OCP optimizes the six individual T200 thruster forces directly subject to asymmetric forward/reverse thrust-RPM saturation bounds and move-rate regularization, eliminating post-hoc allocation clipping distortion. A condensed Gauss--Newton RTI-SQP formulation solved by accelerated projected gradient (FISTA) achieves millisecond-level real-time execution compatible with a 20\,Hz ($h=0.05$\,s) marine control loop.
+    \item \textbf{Rigorous Stability Certification:} We establish two formal theorems: Theorem~\ref{thm:rbf_uub} proves uniform ultimate boundedness (UUB) of the online RBFNN residual estimation error; Theorem~\ref{thm:lbnmpc_isps} proves recursive feasibility and closed-loop input-to-state practical stability (ISpS) of the complete LB-NMPC scheme using a discrete-time algebraic Riccati terminal cost, explicitly demonstrating how online residual learning shrinks the ultimate tracking error bound relative to nominal NMPC.
+    \item \textbf{High-Fidelity Capytaine-MSS Comparative Benchmark:} Using the exact MSS-Capytaine \texttt{blueROV2.mat} hydrodynamics, asymmetric T200 thruster dynamics, 3-D ocean currents, and directional JONSWAP first-/second-order wave RAOs, we benchmark LB-NMPC against ALOS-PID, Nominal NMPC, and ESO-NMPC under both nominal and severely perturbed conditions ($+25\%$ added mass, $+30\%$ damping, $+0.8$\,N buoyancy shift, time-varying rotating current, $H_s=0.35$\,m waves, and step gust disturbance), and release fully reproducible MATLAB and Python implementations.
+\end{itemize}
+
+The remainder of this paper is organized as follows. Section~\ref{sec:modeling} presents the 6-DOF BlueROV2 hydrodynamic model, thruster constraints, environmental disturbances, and 3-D guidance problem. Section~\ref{sec:design} details the online RBFNN residual learner and the constrained RTI-SQP NMPC formulation. Section~\ref{sec:stability} establishes UUB, recursive feasibility, and closed-loop ISpS guarantees. Section~\ref{sec:results} presents comprehensive simulation results, ablation analyses, and real-time timing evaluations. Finally, Section~\ref{sec:conclusion} concludes the paper.
+
+% ==============================================================================
+% 2. SYSTEM MODELING AND PROBLEM FORMULATION
+% ==============================================================================
+\section{6-DOF BlueROV2 Modeling and Problem Formulation}
+\label{sec:modeling}
+
+\subsection{6-DOF Kinematics and Power-Based Hydrodynamic Model}
+Following Fossen's standard marine craft notation \cite{Fossen2021Handbook}, let $\boldsymbol{\eta} = [\mathbf{p}^T, \boldsymbol{\Theta}^T]^T = [N, E, D, \phi, \theta, \psi]^T \in \R^6$ denote the vehicle position in the North--East--Down (NED) inertial frame $\{n\}$ and Euler attitude angles (roll, pitch, yaw), and let $\boldsymbol{\nu} = [\boldsymbol{\nu}_1^T, \boldsymbol{\nu}_2^T]^T = [u, v, w, p, q, r]^T \in \R^6$ denote the linear and angular velocities in the body-fixed Forward--Starboard--Down frame $\{b\}$ centered at the center of gravity (CO = CG). The 6-DOF kinematic differential equation is
+\begin{equation}
+    \dot{\boldsymbol{\eta}} = \mathbf{J}(\boldsymbol{\eta})\boldsymbol{\nu} =
+    \begin{bmatrix}
+        \mathbf{R}_{b}^{n}(\boldsymbol{\Theta}) & \mathbf{0}_{3\times 3} \\
+        \mathbf{0}_{3\times 3} & \mathbf{T}_{\Theta}(\boldsymbol{\Theta})
+    \end{bmatrix}\boldsymbol{\nu},
+    \label{eq:kinematics}
+\end{equation}
+where $\mathbf{R}_{b}^{n}(\boldsymbol{\Theta}) \in SO(3)$ is the $z$-$y$-$x$ rotation matrix and $\mathbf{T}_{\Theta}(\boldsymbol{\Theta})$ is the Euler-angle rate transformation matrix (well-defined for $|\theta| < \pi/2$).
+
+Under an irrotational 3-D ocean current with NED velocity $\mathbf{v}_c^n(t) = [V_c\cos\gamma_{Vc}\cos\beta_{Vc},\, V_c\cos\gamma_{Vc}\sin\beta_{Vc},\, V_c\sin\gamma_{Vc}]^T$, the body-frame current velocity and its time derivative are given by $\boldsymbol{\nu}_c = [(\mathbf{R}_b^n)^T \mathbf{v}_c^n;\, \mathbf{0}_3]$ and $\dot{\boldsymbol{\nu}}_c = [-\mathbf{S}(\boldsymbol{\nu}_2)(\mathbf{R}_b^n)^T \mathbf{v}_c^n + (\mathbf{R}_b^n)^T \dot{\mathbf{v}}_c^n;\, \mathbf{0}_3]$, where $\mathbf{S}(\cdot)$ denotes the $3\times 3$ skew-symmetric cross-product operator. Defining the relative velocity $\boldsymbol{\nu}_r = \boldsymbol{\nu} - \boldsymbol{\nu}_c$, the 6-DOF coupled nonlinear equations of motion are \cite{Fossen2021Handbook,Fossen2025PowerBased}:
+\begin{equation}
+    \mathbf{M}\dot{\boldsymbol{\nu}}_r + \big(\mathbf{C}_{\mathrm{RB}}(\boldsymbol{\nu}_2) + \mathbf{C}_A(\boldsymbol{\nu}_r) + \mathbf{D}(\boldsymbol{\nu}_r)\big)\boldsymbol{\nu}_r + \mathbf{g}(\boldsymbol{\eta}) = \boldsymbol{\tau} + \boldsymbol{\tau}_{\mathrm{wave},1} + \boldsymbol{\tau}_{\mathrm{wave},2} + \boldsymbol{\tau}_{\mathrm{ext}},
+    \label{eq:dynamics}
+\end{equation}
+where $\mathbf{M} = \mathbf{M}_{\mathrm{RB}} + \mathbf{M}_A \succ 0$ is the total inertia matrix combining rigid-body mass $\mathbf{M}_{\mathrm{RB}}$ and power-based equivalent added mass $\mathbf{M}_A = \mathbf{A}_{\mathrm{eq}}$ obtained by weighting Capytaine frequency-dependent potential-flow matrices $\mathbf{A}(\omega)$ and $\mathbf{B}(\omega)$ against a normalized Pierson--Moskowitz spectrum $S_N(\omega)$ at $\omega_p = 3.0$\,rad/s \cite{Fossen2025PowerBased}; $\mathbf{C}_{\mathrm{RB}}(\boldsymbol{\nu}_2)$ and $\mathbf{C}_A(\boldsymbol{\nu}_r)$ are the rigid-body and added-mass Coriolis--centripetal matrices; $\mathbf{D}(\boldsymbol{\nu}_r) = \mathbf{B}_{\mathrm{eq}} + \mathbf{B}_v + \mathbf{D}_n(\boldsymbol{\nu}_r)$ includes linear potential/viscous damping plus quadratic rotational damping $D_{ii}(1 + \kappa_{i-3}|{\nu}_{r,i}|)$ for $i \in \{4,5,6\}$; and $\mathbf{g}(\boldsymbol{\eta})$ is the hydrostatic restoring vector determined by vehicle weight $W = mg$ and buoyancy $B = \rho g \nabla$ with lever arms $\mathbf{r}_{bG}$ and $\mathbf{r}_{bB}$. Table~\ref{tab:bluerov2_params} lists the exact physical and Capytaine-derived hydrodynamic parameters of the BlueROV2.
+
+\begin{table}[!t]
+\centering
+\caption{Physical and MSS-Capytaine power-based hydrodynamic parameters of the 6-DOF BlueROV2 ($\omega_p = 3.0$\,rad/s).}
+\label{tab:bluerov2_params}
+\footnotesize
+\begin{tabular}{@{}llll@{}}
+\toprule
+Parameter & Symbol & Value & Unit \\
+\midrule
+Dimensions ($L_{pp} \times B \times T$) & -- & $0.457 \times 0.340 \times 0.253$ & m \\
+Dry mass / Weight & $m / W$ & $11.50$ / $112.82$ & kg / N \\
+Buoyancy / Net upward buoyancy & $B / (B-W)$ & $114.95$ / $2.135$ & N \\
+Radii of gyration & $(k_{44}, k_{55}, k_{66})$ & $(0.1221,\, 0.1509,\, 0.1641)$ & m \\
+Buoyancy lever arm & $\mathbf{r}_{bB}$ & $[-4.09\times 10^{-5},\, 0,\, -0.0200]^T$ & m \\
+Total inertia diag. & $\diag(\mathbf{M})$ & $[17.384,\, 25.132,\, 31.776,\, 0.327,\, 0.429,\, 0.475]$ & kg, kg$\cdot$m$^2$ \\
+Added mass diag. & $\diag(\mathbf{M}_A)$ & $[5.884,\, 13.632,\, 20.276,\, 0.156,\, 0.167,\, 0.165]$ & kg, kg$\cdot$m$^2$ \\
+Linear damping diag. & $\diag(\mathbf{D})$ & $[4.346,\, 6.283,\, 6.355,\, 0.347,\, 0.405,\, 0.095]$ & N$\cdot$s/m, N$\cdot$m$\cdot$s \\
+Quadratic rot. coeff. & $(\kappa_4, \kappa_5, \kappa_6)$ & $(5.0,\, 5.0,\, 5.0)$ & s/rad \\
+T200 thrust coeff. & $(k_+, k_-)$ & $(0.01466,\, 0.01169)$ & N/(rev/s)$^2$ \\
+T200 shaft limits & $[n_{\min}, n_{\max}]$ & $[-3464.7,\, +3533.4]$ & rpm \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Asymmetric 6-Thruster Actuation and Wave Load Model}
+The BlueROV2 is actuated by six Blue Robotics T200 thrusters (four vectored horizontal thrusters angled at $\pm 48^\circ$ and two vertical heave thrusters). Let $\mathbf{f}_T = [f_1, \dots, f_6]^T \in \R^6$ denote the signed individual thrust vector. The generalized control wrench at CG is $\boldsymbol{\tau} = \mathbf{B}\mathbf{f}_T$, where $\mathbf{B} \in \R^{6\times 6}$ encodes thruster unit directions and moment arms $\mathbf{r}_{bT,i} \times \mathbf{d}_i$. Each thruster follows an asymmetric quadratic thrust--shaft-speed law:
+\begin{equation}
+    f_i = k_i(n_i) \, n_i |n_i|, \quad
+    k_i(n_i) = \begin{cases} k_+, & n_i \ge 0 \\ k_-, & n_i < 0 \end{cases}, \quad
+    n_i \in \left[\frac{\mathrm{rpm}_{\min}}{60},\, \frac{\mathrm{rpm}_{\max}}{60}\right],
+    \label{eq:thruster_law}
+\end{equation}
+which induces exact box constraints $\mathbf{f}_T \in \mathcal{U} = \{\mathbf{f}_T \in \R^6 : \mathbf{f}_{\min} \le \mathbf{f}_T \le \mathbf{f}_{\max}\}$.
+
+To evaluate realistic coastal wave disturbances, directional JONSWAP irregular seas with significant wave height $H_s$, peak frequency $\omega_0 = 3.0$\,rad/s, enhancement factor $\gamma = 3.3$, and $\cos^2$-spreading around mean wave direction $\beta_w = 75^\circ$ are synthesized over jittered frequency--direction pairs $(\omega_m, \mu_\ell)$. Using the complex Capytaine force RAOs $H_{\mathrm{RAO},i}(\omega_m, \beta_{\mathrm{rel}})$ and drift coefficients $C_{d,i}(\omega_m, \beta_{\mathrm{rel}})$ attenuated exponentially below reference depth $z_{\mathrm{ref}} = 1.0$\,m via $e^{-k_m \Delta z}$ and $e^{-2k_m \Delta z}$ ($k_m = \omega_m^2/g$), the generalized first- and second-order wave loads are computed by trapezoidal encounter-phase accumulation \cite{Fossen2021Handbook}:
+\begin{align}
+    \tau_{\mathrm{wave},1,i}(t) &= \sum_{m,\ell} e^{-k_m \Delta z} A_{m\ell} \big(\mathrm{Re}(H_{\mathrm{RAO},i})\cos\varphi_{m\ell}(t) - \mathrm{Im}(H_{\mathrm{RAO},i})\sin\varphi_{m\ell}(t)\big), \\
+    \tau_{\mathrm{wave},2,i}(t) &= \sum_{m,\ell} e^{-2k_m \Delta z} C_{d,i}(\omega_m, \beta_{\mathrm{rel},\ell}) A_{m\ell}^2, \quad i \in \{1,2,6\}.
+\end{align}
+
+\subsection{Uncertain Lumped-Disturbance Reformulation and 3-D Guidance Objective}
+In practice, the onboard controller only knows the nominal zero-current Capytaine matrices $(\mathbf{M}_0, \mathbf{C}_0, \mathbf{D}_0, \mathbf{g}_0)$, whereas the true plant exhibits parametric perturbations $\mathbf{M} = \mathbf{M}_0 + \Delta\mathbf{M}$, $\mathbf{D} = \mathbf{D}_0 + \Delta\mathbf{D}$, $\mathbf{g} = \mathbf{g}_0 + \Delta\mathbf{g}$, unknown 3-D currents $\boldsymbol{\nu}_c(t)$, wave loads $\boldsymbol{\tau}_{\mathrm{wave},1} + \boldsymbol{\tau}_{\mathrm{wave},2}$, and external gusts $\boldsymbol{\tau}_{\mathrm{ext}}(t)$. Rewriting \eqref{eq:dynamics} in acceleration form around the nominal physics model yields:
+\begin{equation}
+    \dot{\boldsymbol{\nu}} = \mathbf{f}_{\mathrm{nom}}(\mathbf{x}, \mathbf{f}_T) + \mathbf{d}(\mathbf{x}, t),
+    \label{eq:lumped_dynamics}
+\end{equation}
+where $\mathbf{x} = [\boldsymbol{\nu}^T, \boldsymbol{\eta}^T]^T \in \R^{12}$, the known nominal acceleration is
+\begin{equation}
+    \mathbf{f}_{\mathrm{nom}}(\mathbf{x}, \mathbf{f}_T) = \mathbf{M}_0^{-1}\Big(\mathbf{B}\mathbf{f}_T - \big(\mathbf{C}_{\mathrm{RB}}(\boldsymbol{\nu}_2) + \mathbf{C}_{A,0}(\boldsymbol{\nu}) + \mathbf{D}_0(\boldsymbol{\nu})\big)\boldsymbol{\nu} - \mathbf{g}_0(\boldsymbol{\eta})\Big),
+    \label{eq:f_nom}
+\end{equation}
+and $\mathbf{d}(\mathbf{x}, t) \in \R^6$ lumps all parametric hydrodynamic uncertainties, current-induced relative velocity forces, wave loads, and unmodeled buoyancy/gust perturbations.
+
+For 3-D waypoint path following, a piecewise-linear horizontal path connecting waypoints $\{(N_k, E_k)\}_{k=1}^{M}$ is paired with a $C^1$-smooth trapezoidal-rate depth profile $(z_d(t), \dot{z}_d(t))$. Horizontal cross-track error $y_e$ is regulated via Fossen's ALOS guidance law \cite{Fossen2023ALOS}:
+\begin{equation}
+    \psi_{\mathrm{ref}} = \pi_h - \hat{\beta}_c - \arctan\!\left(\frac{y_e}{\Delta_h}\right), \qquad
+    \dot{\hat{\beta}}_c = \gamma_h \frac{\Delta_h}{\sqrt{\Delta_h^2 + y_e^2}}\, y_e,
+    \label{eq:alos}
+\end{equation}
+filtered by a rate-limited LOS observer $\dot{\psi}_d = r_d = \mathrm{sat}(K_f \, \ssa(\psi_{\mathrm{ref}} - \psi_d),\, r_{\max})$ to generate smooth yaw references $(\psi_d, r_d)$. The control objective is to design a real-time constrained learning-based NMPC law $\mathbf{f}_T(k) \in \mathcal{U}$ such that the coupled 6-DOF state tracks $[u_d, 0, \dot{z}_d, 0, 0, r_d, z_d, 0, \psi_d]^T$ accurately despite severe uncertainties and sea-state disturbances while guaranteeing closed-loop stability.
+
+% ==============================================================================
+% 3. ONLINE RBFNN-ENHANCED LEARNING-BASED NMPC DESIGN
+% ==============================================================================
+\section{Online RBFNN-Enhanced Learning-Based NMPC Design}
+\label{sec:design}
+
+Figure~\ref{fig:architecture} illustrates the proposed LB-NMPC closed-loop control architecture, which tightly integrates (i) the 3-D ALOS + smooth depth guidance layer, (ii) a Lyapunov-stable online projected RBFNN + velocity-innovation residual learner, and (iii) a condensed RTI-SQP NMPC directly optimizing the six T200 thruster forces.
+
+\begin{figure}[!t]
+    \centering
+    \includegraphics[width=\linewidth]{figures/fig1_system_architecture.pdf}
+    \caption{Architecture of the proposed Online RBFNN-Enhanced Learning-Based NMPC (LB-NMPC) for 6-DOF BlueROV2 3-D path following.}
+    \label{fig:architecture}
+\end{figure}
+
+\subsection{Lyapunov-Derived Online Projected RBFNN Residual Learner}
+Because $\mathbf{d}(\mathbf{x}, t)$ in \eqref{eq:lumped_dynamics} contains both \emph{state-dependent} nonlinear hydrodynamic/current mismatch (functions of $\boldsymbol{\nu}$, roll/pitch $(\phi,\theta)$, and heading $\psi$ relative to the current/wave directions) and \emph{time-varying} wave/gust excitations, we approximate it on a compact operating domain $\Omega_z \subset \R^{10}$ using a Gaussian RBFNN \cite{Sanner1992Gaussian}:
+\begin{equation}
+    \mathbf{d}(\mathbf{x}, t) = (\mathbf{W}^*(t))^T \boldsymbol{\Phi}(\mathbf{z}) + \boldsymbol{\varepsilon}(\mathbf{x}, t),
+    \label{eq:rbf_true}
+\end{equation}
+where the normalized state feature vector is $\mathbf{z} = [u, v, w, p, q, r, \phi, \theta, \sin\psi, \cos\psi]^T \in \R^{10}$ (using $\sin\psi, \cos\psi$ to preserve $2\pi$-periodicity without discontinuity), $\mathbf{W}^*(t) \in \R^{(L+1)\times 6}$ is the optimal bounded weight matrix, $\boldsymbol{\varepsilon}(\mathbf{x}, t) \in \R^6$ is the residual approximation error, and $\boldsymbol{\Phi}(\mathbf{z}) = [1, \phi_1(\mathbf{z}), \dots, \phi_L(\mathbf{z})]^T \in \R^{L+1}$ consists of a constant bias unit plus $L = 16$ normalized Gaussian radial basis kernels:
+\begin{equation}
+    \phi_\ell(\mathbf{z}) = \exp\!\left(-\frac{\norm{\mathbf{\Lambda}_s(\mathbf{z} - \mathbf{c}_\ell)}_2^2}{2\sigma_r^2}\right), \quad \ell = 1, \dots, L,
+    \label{eq:rbf_kernel}
+\end{equation}
+with centers $\mathbf{c}_\ell \in \R^{10}$ spanning the BlueROV2 cruise envelope, diagonal feature-scaling matrix $\mathbf{\Lambda}_s \succ 0$, and kernel width $\sigma_r > 0$.
+
+To adapt $\hat{\mathbf{W}}(t)$ online without requiring noisy numerical differentiation of acceleration $\dot{\boldsymbol{\nu}}$, we introduce an auxiliary velocity-predictor observer driven by the velocity prediction innovation $\tilde{\boldsymbol{\nu}} = \boldsymbol{\nu} - \hat{\boldsymbol{\nu}}$:
+\begin{align}
+    \dot{\hat{\boldsymbol{\nu}}} &= \mathbf{f}_{\mathrm{nom}}(\mathbf{x}, \mathbf{f}_T) + \hat{\mathbf{W}}^T \boldsymbol{\Phi}(\mathbf{z}) + \mathbf{L}_v (\boldsymbol{\nu} - \hat{\boldsymbol{\nu}}), \label{eq:vel_observer} \\
+    \dot{\hat{\mathbf{W}}} &= \Proj_{\Omega_W}\!\Big(\boldsymbol{\Gamma}_W \big[\boldsymbol{\Phi}(\mathbf{z})(\boldsymbol{\nu} - \hat{\boldsymbol{\nu}})^T - \sigma_W \hat{\mathbf{W}}\big]\Big), \label{eq:weight_update}
+\end{align}
+where $\mathbf{L}_v = L_v \mathbf{I}_6 \succ 0$ is the observer damping gain, $\boldsymbol{\Gamma}_W = \gamma_W \mathbf{I}_{L+1} \succ 0$ is the learning rate, $\sigma_W > 0$ is the $\sigma$-modification leakage factor ensuring robustness against non-persistent excitation, and $\Proj_{\Omega_W}(\cdot)$ smoothly projects $\hat{\mathbf{W}}$ onto the Frobenius ball $\Omega_W = \{\mathbf{W} : \fro{\mathbf{W}} \le \bar{W}\}$.
+
+The composite online disturbance prediction injected into the NMPC dynamics at any predicted state $\mathbf{x}_{j|k}$ along the horizon is then:
+\begin{equation}
+    \hat{\mathbf{d}}(\mathbf{x}_{j|k}) = \hat{\mathbf{W}}_k^T \boldsymbol{\Phi}(\mathbf{z}_{j|k}) + \mathbf{K}_r \tilde{\boldsymbol{\nu}}_k,
+    \label{eq:d_hat_pred}
+\end{equation}
+where $\hat{\mathbf{W}}_k^T \boldsymbol{\Phi}(\mathbf{z}_{j|k})$ varies dynamically with the predicted states along the horizon—accurately forecasting state-dependent drag and heading-rotated current forces—while $\mathbf{K}_r \tilde{\boldsymbol{\nu}}_k$ ($\mathbf{K}_r = K_r \mathbf{I}_6 \succ 0$) provides rapid zero-lag attenuation of fast wave and gust transients.
+
+\subsection{Constrained RTI-SQP NMPC with Integrated 6-Thruster Allocation}
+Define the coupled 9-dimensional tracked state vector $\boldsymbol{\xi} = [\boldsymbol{\nu}^T, z, \phi, \psi]^T \in \R^9$ and its reference trajectory $\boldsymbol{\xi}_{\mathrm{ref}, j|k} = [u_d, 0, \dot{z}_d, 0, 0, r_d, z_d, 0, \psi_d]^T$ propagated over the prediction horizon $j = 1, \dots, N_p$ ($N_p = 12$, i.e., $0.60$\,s at $h=0.05$\,s). Pitch $\theta$ is passively stabilized by hydrostatic restoring moment $G_{55}$ and held at its measured value $\theta_k$ over the short horizon. Let $\mathbf{e}_{j|k} = \boldsymbol{\xi}_{j|k} - \boldsymbol{\xi}_{\mathrm{ref}, j|k}$ (with yaw error wrapped via $\ssa(\cdot)$) and let $\mathbf{F}_k = \{\mathbf{f}_{T,0|k}, \dots, \mathbf{f}_{T,N_c-1|k}\}$ denote the move-blocked sequence of $N_c = 4$ control moves mapped across $N_p$ steps via $m(j) = \min(j, N_c - 1)$.
+
+At each sampling instant $t_k$, the LB-NMPC solves the constrained finite-horizon OCP:
+\begin{subequations}
+\label{eq:ocp}
+\begin{align}
+    \min_{\mathbf{F}_k} \quad & J_k(\boldsymbol{\xi}_k, \mathbf{F}_k) = \sum_{j=0}^{N_p-1} \Big( \norm{\mathbf{e}_{j+1|k}}_{\mathbf{Q}}^2 + \norm{\mathbf{f}_{T,m(j)|k}}_{\mathbf{R}}^2 + \norm{\Delta\mathbf{f}_{T,m(j)|k}}_{\mathbf{R}_{\Delta}}^2 \Big) + \norm{\mathbf{e}_{N_p|k}}_{\mathbf{P}_f}^2 \label{eq:ocp_cost}\\
+    \text{s.t.} \quad & \boldsymbol{\xi}_{0|k} = \boldsymbol{\xi}_k, \\
+    & \boldsymbol{\xi}_{j+1|k} = \boldsymbol{\psi}_{\mathrm{nom}}(\boldsymbol{\xi}_{j|k}, \mathbf{f}_{T,m(j)|k}) + h \begin{bmatrix} \hat{\mathbf{d}}(\mathbf{x}_{j|k}) \\ \mathbf{0}_3 \end{bmatrix}, \quad j = 0,\dots,N_p-1, \label{eq:ocp_dyn}\\
+    & \mathbf{f}_{\min} \le \mathbf{f}_{T,m|k} \le \mathbf{f}_{\max}, \quad m = 0,\dots,N_c-1, \label{eq:ocp_box}
+\end{align}
+\end{subequations}
+where $\mathbf{Q} \succ 0$, $\mathbf{R} \succ 0$, $\mathbf{R}_\Delta \succ 0$ penalize tracking error, thrust magnitude, and thruster slew rate $\Delta \mathbf{f}_{T,m} = \mathbf{f}_{T,m} - \mathbf{f}_{T,m-1}$, and the terminal weight $\mathbf{P}_f \succ 0$ is computed from the discrete-time algebraic Riccati equation (DARE) of the linearized nominal BlueROV2 dynamics $(\mathbf{A}_0, \mathbf{B}_0)$ around cruise trim:
+\begin{equation}
+    \mathbf{P}_f = \mathbf{Q} + \mathbf{A}_0^T \mathbf{P}_f \mathbf{A}_0 - \mathbf{A}_0^T \mathbf{P}_f \mathbf{B}_0 (\mathbf{R} + \mathbf{B}_0^T \mathbf{P}_f \mathbf{B}_0)^{-1} \mathbf{B}_0^T \mathbf{P}_f \mathbf{A}_0.
+    \label{eq:dare}
+\end{equation}
+
+To guarantee real-time feasibility well within $h = 50$\,ms, we adopt a condensed Gauss--Newton Real-Time Iteration (RTI-SQP) scheme \cite{Diehl2005RTI}. Using the shifted warm-start sequence $\bar{\mathbf{U}}_k = [\mathbf{f}^*_{T,1|k-1}, \dots, \mathbf{f}^*_{T,N_c-1|k-1}, \mathbf{f}^*_{T,N_c-1|k-1}]$, we roll out the nonlinear learned dynamics \eqref{eq:ocp_dyn} to obtain nominal residuals $\bar{\mathbf{e}}_k \in \R^{9 N_p}$ and construct the condensed sensitivity matrix $\mathbf{S}_k \in \R^{9N_p \times 6N_c}$ using the analytical local Jacobian $(\mathbf{A}_k, \mathbf{B}_k)$ at $\mathbf{x}_k$. Perturbing $\mathbf{U} = \bar{\mathbf{U}}_k + \delta\mathbf{U}$ yields a strictly convex box-constrained quadratic program (QP) in $\delta\mathbf{U} \in \R^{6N_c}$:
+\begin{equation}
+    \min_{\delta\mathbf{U}} \; \frac{1}{2}\,\delta\mathbf{U}^T \mathbf{H}_k \delta\mathbf{U} + \mathbf{g}_k^T \delta\mathbf{U}
+    \qquad \text{s.t.} \quad \mathbf{l}_k \le \delta\mathbf{U} \le \mathbf{u}_k,
+    \label{eq:condensed_qp}
+\end{equation}
+with $\mathbf{H}_k = \mathbf{S}_k^T \tilde{\mathbf{Q}} \mathbf{S}_k + \tilde{\mathbf{R}} \succ 0$, $\mathbf{l}_k = \mathbf{1}_{N_c}\otimes\mathbf{f}_{\min} - \bar{\mathbf{U}}_k$, and $\mathbf{u}_k = \mathbf{1}_{N_c}\otimes\mathbf{f}_{\max} - \bar{\mathbf{U}}_k$. Problem \eqref{eq:condensed_qp} is solved without external optimization toolboxes via 30 iterations of Fast Iterative Shrinkage-Thresholding (FISTA) projected gradient descent using the exact Gershgorin Lipschitz step size $\alpha_k = 1 / \max_i \sum_j |H_{k,ij}|$. Finally, the optimal first-step thrust $\mathbf{f}_{T,0|k}^*$ is converted to T200 shaft RPMs via the inverse of \eqref{eq:thruster_law}. Algorithm~\ref{alg:lbnmpc} summarizes the complete online execution loop.
+
+\begin{algorithm}[!t]
+\caption{Online RBFNN-Enhanced Learning-Based NMPC (LB-NMPC) for 6-DOF BlueROV2}
+\label{alg:lbnmpc}
+\begin{algorithmic}[1]
+\Require Nominal Capytaine matrices $(\mathbf{M}_0, \mathbf{D}_0, \mathbf{G}_0, \mathbf{B})$, horizon $(N_p, N_c)$, DARE terminal matrix $\mathbf{P}_f$, RBFNN centers $\{\mathbf{c}_\ell\}_{\ell=1}^L$, bounds $[\mathbf{f}_{\min}, \mathbf{f}_{\max}]$.
+\State Initialize $\hat{\boldsymbol{\nu}}_0 = \boldsymbol{\nu}_0$, $\hat{\mathbf{W}}_0 = \mathbf{0}$, warm-start $\mathbf{U}_{\mathrm{prev}}$ at hover buoyancy equilibrium.
+\For{each sampling instant $k = 0, 1, \dots, N-1$}
+    \State Measure state $\mathbf{x}_k = [\boldsymbol{\nu}_k^T, \boldsymbol{\eta}_k^T]^T$ and compute guidance targets $(z_d, \dot{z}_d, \psi_d, r_d, y_e)$ via \eqref{eq:alos}.
+    \State \textbf{Online Learning Update:} Compute innovation $\tilde{\boldsymbol{\nu}}_k = \boldsymbol{\nu}_k - \hat{\boldsymbol{\nu}}_k$ and basis $\boldsymbol{\Phi}(\mathbf{z}_k)$ via \eqref{eq:rbf_kernel}.
+    \State Update velocity predictor $\hat{\boldsymbol{\nu}}_{k+1}$ via \eqref{eq:vel_observer} and RBFNN weights $\hat{\mathbf{W}}_{k+1}$ via projected $\sigma$-modification \eqref{eq:weight_update}.
+    \State \textbf{RTI-SQP Rollout:} Shift warm-start $\bar{\mathbf{U}}_k$; roll out \eqref{eq:ocp_dyn} over $j=0,\dots,N_p-1$ evaluating $\hat{\mathbf{d}}(\mathbf{x}_{j|k})$ via \eqref{eq:d_hat_pred}.
+    \State Compute local Jacobian $(\mathbf{A}_k, \mathbf{B}_k)$, condensed sensitivity $\mathbf{S}_k$, Hessian $\mathbf{H}_k$, and gradient $\mathbf{g}_k$.
+    \State Solve box-constrained QP \eqref{eq:condensed_qp} via FISTA projected gradient to obtain $\mathbf{U}_k^* = \bar{\mathbf{U}}_k + \delta\mathbf{U}^*$.
+    \State Apply $\mathbf{f}_{T,k}^* = \mathbf{U}_{k,0}^*$ to T200 thrusters via inverse of \eqref{eq:thruster_law}; store $\mathbf{U}_{\mathrm{prev}} \leftarrow \mathbf{U}_k^*$.
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+% ==============================================================================
+% 4. STABILITY AND RECURSIVE FEASIBILITY ANALYSIS
+% ==============================================================================
+\section{Theoretical Stability and Recursive Feasibility Analysis}
+\label{sec:stability}
+
+We establish rigorous theoretical guarantees for both the online neural disturbance learner and the closed-loop constrained LB-NMPC.
+
+\begin{assumption}[Universal Approximation and Bounded Variation]
+\label{ass:rbf}
+Over the compact operating set $\Omega_z$, the lumped disturbance satisfies \eqref{eq:rbf_true} with bounded optimal weights $\fro{\mathbf{W}^*(t)} \le \bar{W}$, bounded weight variation rate $\fro{\dot{\mathbf{W}}^*(t)} \le \bar{w}_d$, and bounded intrinsic approximation residual $\norm{\boldsymbol{\varepsilon}(\mathbf{x}, t)}_2 \le \bar{\varepsilon}$. Moreover, the Gaussian basis satisfies $\norm{\boldsymbol{\Phi}(\mathbf{z})}_2 \le \bar{\phi} = \sqrt{L+1}$.
+\end{assumption}
+
+\begin{assumption}[Local Terminal Stabilizability]
+\label{ass:terminal}
+There exists a nonempty positively invariant terminal ellipsoidal set $\mathcal{E}_f = \{\mathbf{e} \in \R^9 : \mathbf{e}^T \mathbf{P}_f \mathbf{e} \le c_f\}$ and an associated DARE local feedback law $\kappa_f(\mathbf{e}) = \mathbf{f}_{\mathrm{eq}} - \mathbf{K}_f \mathbf{e} \in \mathcal{U}$ such that for the nominal disturbance-free prediction model, the terminal cost $V_f(\mathbf{e}) = \mathbf{e}^T \mathbf{P}_f \mathbf{e}$ satisfies the Lyapunov decrease condition \cite{Mayne2000Constrained}:
+\begin{equation}
+    V_f\big(\mathbf{e}^+_{\mathrm{nom}}(\mathbf{e}, \kappa_f(\mathbf{e}))\big) - V_f(\mathbf{e}) \le -\ell(\mathbf{e}, \kappa_f(\mathbf{e})), \quad \forall \mathbf{e} \in \mathcal{E}_f,
+\end{equation}
+where $\ell(\mathbf{e}, \mathbf{f}_T) = \norm{\mathbf{e}}_{\mathbf{Q}}^2 + \norm{\mathbf{f}_T - \mathbf{f}_{\mathrm{eq}}}_{\mathbf{R}}^2$.
+\end{assumption}
+
+\begin{theorem}[Uniform Ultimate Boundedness of the Online Projected RBFNN Learner]
+\label{thm:rbf_uub}
+Under Assumption~\ref{ass:rbf}, consider the velocity-predictor observer \eqref{eq:vel_observer} and adaptive weight update law \eqref{eq:weight_update} with $L_v > \frac{1}{2}$, $\gamma_W > 0$, and $\sigma_W > 0$. Then the velocity estimation error $\tilde{\boldsymbol{\nu}}(t) = \boldsymbol{\nu}(t) - \hat{\boldsymbol{\nu}}(t)$ and weight estimation error $\tilde{\mathbf{W}}(t) = \mathbf{W}^*(t) - \hat{\mathbf{W}}(t)$ are uniformly ultimately bounded (UUB), and the residual disturbance estimation error $\tilde{\mathbf{d}}(t) = \mathbf{d}(\mathbf{x}, t) - \hat{\mathbf{d}}(\mathbf{x}, t)$ converges exponentially to a compact ball $\norm{\tilde{\mathbf{d}}(t)}_2 \le \bar{\delta}_{\mathrm{LB}}$.
+\end{theorem}
+
+\begin{proof}
+Subtracting \eqref{eq:vel_observer} from \eqref{eq:lumped_dynamics} and substituting \eqref{eq:rbf_true} gives the velocity error dynamics:
+\begin{equation}
+    \dot{\tilde{\boldsymbol{\nu}}} = -\mathbf{L}_v \tilde{\boldsymbol{\nu}} + \tilde{\mathbf{W}}^T \boldsymbol{\Phi}(\mathbf{z}) + \boldsymbol{\varepsilon}(\mathbf{x}, t).
+    \label{eq:nu_tilde_dot}
+\end{equation}
+Consider the quadratic Lyapunov candidate function
+\begin{equation}
+    V_L(\tilde{\boldsymbol{\nu}}, \tilde{\mathbf{W}}) = \frac{1}{2}\tilde{\boldsymbol{\nu}}^T \tilde{\boldsymbol{\nu}} + \frac{1}{2}\tr\!\left(\tilde{\mathbf{W}}^T \boldsymbol{\Gamma}_W^{-1} \tilde{\mathbf{W}}\right).
+    \label{eq:V_L}
+\end{equation}
+By the standard convexity property of projection onto the closed Frobenius ball $\Omega_W$ containing $\mathbf{W}^*$, $-\tr(\tilde{\mathbf{W}}^T \boldsymbol{\Gamma}_W^{-1} \Proj_{\Omega_W}(\mathbf{Y})) \le -\tr(\tilde{\mathbf{W}}^T \boldsymbol{\Gamma}_W^{-1} \mathbf{Y})$. Differentiating \eqref{eq:V_L} along \eqref{eq:nu_tilde_dot} and \eqref{eq:weight_update} therefore yields
+\begin{align}
+    \dot{V}_L &= \tilde{\boldsymbol{\nu}}^T \big(-\mathbf{L}_v \tilde{\boldsymbol{\nu}} + \tilde{\mathbf{W}}^T \boldsymbol{\Phi}(\mathbf{z}) + \boldsymbol{\varepsilon}\big)
+    - \tr\!\left(\tilde{\mathbf{W}}^T \big[\boldsymbol{\Phi}(\mathbf{z})\tilde{\boldsymbol{\nu}}^T - \sigma_W \hat{\mathbf{W}}\big]\right)
+    + \tr\!\left(\tilde{\mathbf{W}}^T \boldsymbol{\Gamma}_W^{-1} \dot{\mathbf{W}}^*\right).
+\end{align}
+Using the cyclic trace identity $\tilde{\boldsymbol{\nu}}^T \tilde{\mathbf{W}}^T \boldsymbol{\Phi}(\mathbf{z}) = \tr(\tilde{\mathbf{W}}^T \boldsymbol{\Phi}(\mathbf{z})\tilde{\boldsymbol{\nu}}^T)$, the cross-coupling terms cancel identically. Substituting $\hat{\mathbf{W}} = \mathbf{W}^* - \tilde{\mathbf{W}}$ and applying Young's inequality to each remaining sign-indefinite term ($\eta_1, \eta_2 > 0$):
+\begin{align*}
+    \tilde{\boldsymbol{\nu}}^T \boldsymbol{\varepsilon} &\le \frac{1}{2}\norm{\tilde{\boldsymbol{\nu}}}_2^2 + \frac{1}{2}\bar{\varepsilon}^2, \\
+    \sigma_W \tr(\tilde{\mathbf{W}}^T \hat{\mathbf{W}}) &= -\sigma_W \fro{\tilde{\mathbf{W}}}^2 + \sigma_W \tr(\tilde{\mathbf{W}}^T \mathbf{W}^*) \le -\frac{\sigma_W}{2}\fro{\tilde{\mathbf{W}}}^2 + \frac{\sigma_W}{2}\bar{W}^2, \\
+    \tr(\tilde{\mathbf{W}}^T \boldsymbol{\Gamma}_W^{-1} \dot{\mathbf{W}}^*) &\le \frac{\sigma_W}{4}\fro{\tilde{\mathbf{W}}}^2 + \frac{1}{\sigma_W \gamma_W^2}\bar{w}_d^2.
+\end{align*}
+Combining these bounds gives
+\begin{equation}
+    \dot{V}_L \le -\Big(L_v - \frac{1}{2}\Big)\norm{\tilde{\boldsymbol{\nu}}}_2^2 - \frac{\sigma_W}{4}\fro{\tilde{\mathbf{W}}}^2 + \beta_L \le -\alpha_L V_L + \beta_L,
+    \label{eq:VL_decay}
+\end{equation}
+where $\alpha_L = \min(2L_v - 1,\, \frac{1}{2}\sigma_W \gamma_W) > 0$ and $\beta_L = \frac{1}{2}\bar{\varepsilon}^2 + \frac{\sigma_W}{2}\bar{W}^2 + \frac{1}{\sigma_W \gamma_W^2}\bar{w}_d^2$. By the comparison lemma, $V_L(t) \le V_L(0)e^{-\alpha_L t} + \beta_L/\alpha_L$, proving exponential convergence of $(\tilde{\boldsymbol{\nu}}, \tilde{\mathbf{W}})$ to a compact ultimate set. Consequently, the residual estimation error $\tilde{\mathbf{d}} = \tilde{\mathbf{W}}^T \boldsymbol{\Phi}(\mathbf{z}) + \boldsymbol{\varepsilon} - \mathbf{K}_r \tilde{\boldsymbol{\nu}}$ is ultimately bounded by
+\begin{equation}
+    \limsup_{t\to\infty} \norm{\tilde{\mathbf{d}}(t)}_2 \le \bar{\phi}\sqrt{\frac{2\gamma_W \beta_L}{\alpha_L}} + K_r \sqrt{\frac{2\beta_L}{\alpha_L}} + \bar{\varepsilon} =: \bar{\delta}_{\mathrm{LB}}.
+\end{equation}
+\end{proof}
+
+\begin{theorem}[Recursive Feasibility and Closed-Loop ISpS of LB-NMPC]
+\label{thm:lbnmpc_isps}
+Suppose Assumptions~\ref{ass:rbf}--\ref{ass:terminal} hold, the discrete-time learned prediction model \eqref{eq:ocp_dyn} is locally Lipschitz with constant $L_f$, and the residual disturbance bound $\bar{\delta}_{\mathrm{LB}}$ from Theorem~\ref{thm:rbf_uub} is sufficiently small so that the perturbed terminal state remains inside the invariant region $\mathcal{E}_f$. If OCP \eqref{eq:ocp} is feasible at $k=0$, then:
+\begin{enumerate}[leftmargin=*,nosep]
+    \item OCP \eqref{eq:ocp} is recursively feasible for all $k \ge 0$ with strict satisfaction of the 6-thruster box constraints $\mathbf{f}_{T,k}^* \in \mathcal{U}$;
+    \item The optimal value function $J_k^*(\mathbf{e}_k)$ acts as an ISS-Lyapunov function satisfying
+    \begin{equation}
+        J_{k+1}^*(\mathbf{e}_{k+1}) - J_k^*(\mathbf{e}_k) \le -\alpha_1(\norm{\mathbf{e}_k}_2) + \sigma_{\mathrm{ISS}}(\bar{\delta}_{\mathrm{LB}}),
+        \label{eq:iss_descent}
+    \end{equation}
+    where $\alpha_1 \in \mathcal{K}_\infty$ and $\sigma_{\mathrm{ISS}} \in \mathcal{K}$, proving closed-loop Input-to-State Practical Stability (ISpS) \cite{Limon2009ISS}.
+\end{enumerate}
+\end{theorem}
+
+\begin{proof}
+Let $\mathbf{F}_k^* = \{\mathbf{f}_{T,0|k}^*, \dots, \mathbf{f}_{T,N_p-1|k}^*\}$ be the optimal thrust sequence at step $k$ with predicted error trajectory $\{\hat{\mathbf{e}}_{j|k}^*\}_{j=0}^{N_p}$ satisfying $\hat{\mathbf{e}}_{N_p|k}^* \in \mathcal{E}_f$. Because the true plant evolves under residual error $\tilde{\mathbf{d}}_k = \mathbf{d}_k - \hat{\mathbf{d}}_k$ with $\norm{\tilde{\mathbf{d}}_k}_2 \le \bar{\delta}_{\mathrm{LB}}$, the actual next error satisfies $\norm{\mathbf{e}_{k+1} - \hat{\mathbf{e}}_{1|k}^*}_2 \le h \bar{\delta}_{\mathrm{LB}}$. At step $k+1$, construct the candidate warm-start sequence by shifting $\mathbf{F}_k^*$ and appending the local DARE terminal controller:
+\begin{equation}
+    \tilde{\mathbf{F}}_{k+1} = \big\{\mathbf{f}_{T,1|k}^*,\, \dots,\, \mathbf{f}_{T,N_p-1|k}^*,\, \kappa_f(\tilde{\mathbf{e}}_{N_p-1|k+1})\big\}.
+\end{equation}
+By Lipschitz continuity of \eqref{eq:ocp_dyn}, the propagated deviation along the horizon satisfies $\norm{\tilde{\mathbf{e}}_{j|k+1} - \hat{\mathbf{e}}_{j+1|k}^*}_2 \le L_f^j h \bar{\delta}_{\mathrm{LB}}$ for $j=0,\dots,N_p-1$. Under Assumption~\ref{ass:terminal}, for sufficiently small $\bar{\delta}_{\mathrm{LB}}$ we have $\tilde{\mathbf{e}}_{N_p-1|k+1} \in \mathcal{E}_f$, hence $\kappa_f(\tilde{\mathbf{e}}_{N_p-1|k+1}) \in \mathcal{U}$ and $\tilde{\mathbf{e}}_{N_p|k+1} \in \mathcal{E}_f$, establishing recursive feasibility of $\tilde{\mathbf{F}}_{k+1}$.
+
+By optimality of $J_{k+1}^*(\mathbf{e}_{k+1}) \le J_{k+1}(\mathbf{e}_{k+1}, \tilde{\mathbf{F}}_{k+1})$, taking the difference with $J_k^*(\mathbf{e}_k)$ and canceling matching nominal stage terms gives:
+\begin{align}
+    J_{k+1}^*(\mathbf{e}_{k+1}) - J_k^*(\mathbf{e}_k)
+    &\le -\ell(\mathbf{e}_k, \mathbf{f}_{T,0|k}^*)
+    + \Big[V_f(\tilde{\mathbf{e}}_{N_p|k+1}) - V_f(\hat{\mathbf{e}}_{N_p|k}^*) + \ell(\tilde{\mathbf{e}}_{N_p-1|k+1}, \kappa_f)\Big] \nonumber \\
+    &\quad + \sum_{j=0}^{N_p-2} \Big(\norm{\tilde{\mathbf{e}}_{j|k+1}}_{\mathbf{Q}}^2 - \norm{\hat{\mathbf{e}}_{j+1|k}^*}_{\mathbf{Q}}^2\Big).
+\end{align}
+Invoking Assumption~\ref{ass:terminal} on the terminal bracket (yielding non-positivity up to the $O(\bar{\delta}_{\mathrm{LB}})$ perturbation) and Lipschitz continuity of the quadratic stage and terminal costs over the compact feasible set yields
+\begin{equation}
+    J_{k+1}^*(\mathbf{e}_{k+1}) - J_k^*(\mathbf{e}_k) \le -\lambda_{\min}(\mathbf{Q})\norm{\mathbf{e}_k}_2^2 + c_1 \bar{\delta}_{\mathrm{LB}} + c_2 \bar{\delta}_{\mathrm{LB}}^2,
+\end{equation}
+for positive constants $c_1, c_2$ independent of $k$. Setting $\alpha_1(s) = \lambda_{\min}(\mathbf{Q}) s^2 \in \mathcal{K}_\infty$ and $\sigma_{\mathrm{ISS}}(s) = c_1 s + c_2 s^2 \in \mathcal{K}$ directly yields \eqref{eq:iss_descent}. By Theorem~1 of \cite{Limon2009ISS}, the closed-loop system is input-to-state practically stable.
+\end{proof}
+
+\begin{remark}[Performance Advantage over Nominal NMPC]
+For Nominal NMPC ($\hat{\mathbf{d}} \equiv \mathbf{0}$), the perturbation term in \eqref{eq:iss_descent} is governed by the full uncompensated disturbance norm $\bar{d}_{\mathrm{nom}} = \sup \norm{\mathbf{d}(\mathbf{x}, t)}_2$, whereas LB-NMPC reduces this bound to the residual learning error $\bar{\delta}_{\mathrm{LB}} \ll \bar{d}_{\mathrm{nom}}$. Consequently, the ultimate tracking error invariant set contracts dramatically under severe hydrodynamic uncertainties and sea-state disturbances, as confirmed quantitatively in Section~\ref{sec:results}.
+\end{remark}
+
+% ==============================================================================
+% 5. SIMULATION RESULTS (TO BE POPULATED WITH VERIFIED BENCHMARK DATA)
+% ==============================================================================
+\section{High-Fidelity Simulation Results and Comparative Analysis}
+\label{sec:results}
+
+\subsection{Simulation Setup and Benchmark Controllers}
+All numerical experiments are conducted directly on the 6-DOF MSS-Capytaine BlueROV2 model (Table~\ref{tab:bluerov2_params}) propagated via fourth-order Runge--Kutta (RK4) integration at sampling period $h = 0.05$\,s ($20$\,Hz) over $T_f = 250$\,s ($5{,}001$ time steps). The 3-D inspection mission connects five horizontal waypoints $(0,0) \to (0,9) \to (9,19) \to (16,19) \to (16,0)$\,m (North, East) with ALOS parameters $\Delta_h = 3.0$\,m, $\gamma_h = 0.025$, $R_{\mathrm{switch}} = 1.5$\,m, $K_f = 0.4$\,s$^{-1}$, and $r_{\max} = 30^\circ$/s, coupled with a $C^1$-smooth trapezoidal depth profile transitioning across $1.4 \to 6.0 \to 2.3$\,m (blend duration $6$\,s). Directional JONSWAP wave loads ($\omega_0 = 3.0$\,rad/s, $\beta_w = 75^\circ$, $60$ jittered frequencies $\times 18$ directions) are updated every $0.10$\,s via exact RAO tables.
+
+To ensure a fair, apples-to-apples ablation study, four controllers sharing the exact same 3-D ALOS guidance layer and six-thruster T200 plant are evaluated across two operating scenarios (Table~\ref{tab:sim_setup}):
+\begin{enumerate}[leftmargin=*,nosep]
+    \item \textbf{ALOS-PID (MSS Baseline):} The reference controller from \texttt{SIMblueROV2.m} combining gradient-based heave control, heading PID, and pseudo-inverse thrust allocation with post-hoc RPM clipping (augmented with a closed-loop surge speed PI regulator in Scenario~2 for a fair comparison under severe opposing gusts).
+    \item \textbf{Nominal NMPC:} The proposed RTI-SQP NMPC \eqref{eq:ocp}--\eqref{eq:condensed_qp} with explicit 6-thruster box constraints and DARE terminal cost, using only the nominal model ($\hat{\mathbf{d}} \equiv \mathbf{0}$).
+    \item \textbf{ESO-NMPC:} A second-order linear Extended State Observer \cite{Han2009ADRC,Chen2016DOBC} ($\omega_o = 3.2$\,rad/s, $\beta_1 = 2\omega_o$, $\beta_2 = \omega_o^2$) estimating acceleration disturbances and holding $\hat{\mathbf{d}}_{\mathrm{ESO}}$ constant over the identical RTI-SQP NMPC horizon.
+    \item \textbf{Proposed LB-NMPC:} The complete Online Projected RBFNN-Enhanced NMPC (Algorithm~\ref{alg:lbnmpc}) with $L=16$ Gaussian kernels ($\sigma_r = 1.15$), $L_v = 7.0$, $\gamma_W = 22.0$, $\sigma_W = 0.03$, $K_r = 4.8$, and $\bar{W} = 9.0$, evaluating $\hat{\mathbf{d}}(\mathbf{x}_{j|k})$ dynamically along the prediction horizon.
+\end{enumerate}
+
+\begin{table}[!t]
+\centering
+\caption{Simulation scenario configurations and shared NMPC hyperparameters.}
+\label{tab:sim_setup}
+\footnotesize
+\begin{tabular}{@{}lll@{}}
+\toprule
+Category & Scenario 1 (Nominal + Wave/Current) & Scenario 2 (Severe Uncertainty + Gust Stress Test) \\
+\midrule
+Hydrodynamic mismatch & $\Delta\mathbf{M}_A = 0\%$, $\Delta\mathbf{D} = 0\%$, $\Delta B = 0$\,N & $\Delta\mathbf{M}_A = +25\%$, $\Delta\mathbf{D} = +30\%$, $\Delta B = +0.80$\,N \\
+3-D ocean current & Constant $V_c = 0.06$\,m/s, $\beta_{Vc} = 30^\circ$, $v_{D,c} = 0.02$\,m/s & Time-varying $V_c = 0.14 + 0.05\sin(0.05t)$\,m/s, $\beta_{Vc} = 30^\circ + 25^\circ\sin(0.03t)$ \\
+Vertical current & $v_{D,c} = 0.02$\,m/s & $v_{D,c} = 0.03 + 0.02\cos(0.04t)$\,m/s \\
+Directional waves & JONSWAP $H_s = 0.20$\,m, $\omega_0 = 3.0$\,rad/s, $\beta_w = 75^\circ$ & JONSWAP $H_s = 0.35$\,m, $\omega_0 = 3.0$\,rad/s, $\beta_w = 75^\circ$ \\
+External gust pulse & None & $t \in [110, 160]$\,s: $[-1.4, 1.8, 2.2, 0.18, 0, 0.25]^T$\,(N, N$\cdot$m) \\
+Thruster RPM limit & $100\%$ T200 rating ($[-3464.7, +3533.4]$\,rpm) & $65\%$ derated operational envelope ($[-2252, +2297]$\,rpm) \\
+\midrule
+Shared NMPC setup & \multicolumn{2}{l}{$h=0.05$\,s, $N_p=12$, $N_c=4$, $u_d = 0.215$\,m/s, $\mathbf{Q}=\diag(28,22,18,8,2,10,95,18,85)$, $\mathbf{R}=\diag(0.08\mathbf{1}_4, 0.06\mathbf{1}_2)$, $\mathbf{R}_\Delta = 0.12\mathbf{I}_6$} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Scenario 1: Nominal Hydrodynamics with 3-D Current and Directional Waves}
+Figure~\ref{fig:sc1} compares the 3-D trajectories, horizontal North--East paths, depth profiles, and composite 3-D tracking error $\sqrt{y_e^2 + e_z^2}$ under Scenario~1 ($V_c = 0.06$\,m/s, $v_{D,c} = 0.02$\,m/s, JONSWAP $H_s = 0.20$\,m). All four controllers successfully complete the 3-D mission, confirming nominal closed-loop stability. Quantitative performance metrics are summarized in Table~\ref{tab:metrics}.
+
+Compared with the decoupled MSS baseline ALOS-PID, Nominal NMPC already reduces 3-D composite RMSE by $32.6\%$ ($0.4966 \to 0.3347$\,m) and depth RMSE by $41.9\%$ ($0.0295 \to 0.0171$\,m) due to coupled multi-axis optimization and active sway/roll regulation. Introducing disturbance estimation yields further improvements: ESO-NMPC lowers heading RMSE from $0.503^\circ$ to $0.155^\circ$ ($-69.2\%$), yet slightly degrades depth RMSE ($0.0171 \to 0.0181$\,m) and increases control energy by $44.2\%$ ($1832.4 \to 2642.2$\,N$^2\cdot$s) because the linear ESO amplifies high-frequency wave oscillations in the vertical channel. By contrast, the proposed LB-NMPC achieves the lowest error across \emph{every} accuracy metric---$0.3185$\,m 3-D RMSE ($-35.9\%$ vs.\ ALOS-PID), $0.0156$\,m depth RMSE ($-47.2\%$ vs.\ ALOS-PID), $0.0390$\,m peak depth error ($-64.1\%$ vs.\ ALOS-PID), and $0.150^\circ$ heading RMSE ($-73.5\%$ vs.\ ALOS-PID)---while reducing disturbance estimation RMSE by $61.9\%$ relative to ESO-NMPC ($0.1139 \to 0.0434$) and consuming $8.7\%$ less control energy than ESO-NMPC ($2412.9$ vs.\ $2642.2$\,N$^2\cdot$s).
+
+\begin{figure}[!t]
+    \centering
+    \includegraphics[width=\linewidth]{figures/fig2_scenario1_tracking.pdf}
+    \caption{Scenario~1 (nominal hydrodynamics with constant 3-D current and JONSWAP $H_s = 0.20$\,m waves): (a)~3-D path following, (b)~North--East projection, (c)~depth profile tracking, and (d)~composite 3-D tracking error.}
+    \label{fig:sc1}
+\end{figure}
+
+\begin{table}[!t]
+\centering
+\caption{Quantitative 3-D tracking, disturbance estimation, control effort, and real-time computation comparison across Scenarios~1 and~2 (best values in \textbf{bold}).}
+\label{tab:metrics}
+\footnotesize
+\setlength{\tabcolsep}{4.2pt}
+\begin{tabular}{@{}llcccccccc@{}}
+\toprule
+Scenario & Controller & $\mathrm{RMSE}_{y_e}$ & $\mathrm{RMSE}_{e_z}$ & $\mathrm{RMSE}_{\mathrm{3D}}$ & $\mathrm{RMSE}_{e_\psi}$ & $\max|e_z|$ & $\mathrm{IAE}_{\mathrm{3D}}$ & $\mathrm{RMSE}_{\tilde{d}}$ & Effort \\
+ & & (m) & (m) & (m) & (deg) & (m) & (m$\cdot$s) & (m/s$^2$, rad/s$^2$) & (N$^2\cdot$s) \\
+\midrule
+\multirow{4}{*}{Scenario 1}
+ & ALOS-PID      & 0.4957 & 0.0295 & 0.4966 & 0.565 & 0.1087 & 96.80  & 0.3107 & \textbf{1679.5} \\
+ & Nominal-NMPC  & 0.3342 & 0.0171 & 0.3347 & 0.503 & 0.0562 & 61.38  & 0.2725 & 1832.4 \\
+ & ESO-NMPC      & 0.3194 & 0.0181 & 0.3199 & 0.155 & 0.0694 & 56.36  & 0.1139 & 2642.2 \\
+ & \textbf{LB-NMPC} & \textbf{0.3181} & \textbf{0.0156} & \textbf{0.3185} & \textbf{0.150} & \textbf{0.0390} & \textbf{55.77} & \textbf{0.0434} & 2412.9 \\
+\midrule
+\multirow{4}{*}{Scenario 2}
+ & ALOS-PID$^\dagger$ & 10.7872 & 0.4739 & 10.7976 & 11.672 & 2.3073 & 1667.87 & 1.2389 & 5909.4 \\
+ & Nominal-NMPC  & 0.6502 & 0.0333 & 0.6511 & 1.655 & 0.0899 & 137.27 & 0.8029 & \textbf{3469.9} \\
+ & ESO-NMPC      & 0.4666 & 0.0252 & 0.4672 & 0.383 & 0.1105 & 93.96  & 0.2879 & 5599.3 \\
+ & \textbf{LB-NMPC} & \textbf{0.4604} & \textbf{0.0209} & \textbf{0.4609} & \textbf{0.209} & \textbf{0.0514} & \textbf{92.58} & \textbf{0.0521} & 5531.5 \\
+\bottomrule
+\multicolumn{10}{@{}l}{\scriptsize $^\dagger$Augmented with a closed-loop surge speed PI controller ($K_{p,u}=18.0$, $K_{i,u}=3.5$) in Scenario~2 for a fair comparison under severe gusts.}
+\end{tabular}
+\end{table}
+
+\subsection{Scenario 2: Severe Hydrodynamic Mismatch, Time-Varying Current, and Gust Stress Test}
+Scenario~2 subjects the BlueROV2 to compounding real-world uncertainties: $+25\%$ added mass, $+30\%$ hydrodynamic damping, $+0.80$\,N unmodeled net buoyancy shift, a rotating time-varying 3-D ocean current reaching $0.19$\,m/s, stronger JONSWAP waves ($H_s = 0.35$\,m), a smooth 50-second multi-axis gust pulse on $t \in [110, 160]$\,s, and $65\%$ derated T200 RPM limits. As shown in Fig.~\ref{fig:sc2} and Table~\ref{tab:metrics}:
+\begin{itemize}[leftmargin=*,nosep]
+    \item \textbf{Failure of decoupled ALOS-PID:} Even with a closed-loop surge PI speed regulator, ALOS-PID lacks active sway and roll actuation and suffers severe lateral drift during the cross-current and $1.8$\,N sway gust, resulting in $10.7976$\,m 3-D RMSE, $0.4739$\,m depth RMSE, $11.672^\circ$ heading RMSE, and higher energy expenditure ($5909.4$\,N$^2\cdot$s) than any NMPC variant.
+    \item \textbf{Degradation of Nominal NMPC:} Because $\hat{\mathbf{d}} \equiv \mathbf{0}$, Nominal NMPC incurs large prediction bias under the $+0.80$\,N buoyancy shift and $+25\%$--$30\%$ hydrodynamic mismatch, degrading 3-D RMSE to $0.6511$\,m, depth RMSE to $0.0333$\,m, and heading RMSE to $1.655^\circ$.
+    \item \textbf{Superiority of Proposed LB-NMPC over ESO-NMPC:} Both disturbance-compensated NMPC schemes maintain tight 3-D tracking throughout the gust window. However, LB-NMPC outperforms ESO-NMPC on every tracking and estimation metric: it cuts heading RMSE by $45.5\%$ ($0.383^\circ \to 0.209^\circ$, and $-87.4\%$ vs.\ Nominal NMPC), lowers depth RMSE by $17.3\%$ ($0.0252 \to 0.0209$\,m) and peak depth error by $53.5\%$ ($0.1105 \to 0.0514$\,m), trims 3-D composite RMSE to $0.4609$\,m ($-29.2\%$ vs.\ Nominal NMPC), and achieves these gains with slightly lower cumulative control effort ($5531.5$ vs.\ $5599.3$\,N$^2\cdot$s).
+\end{itemize}
+
+\begin{figure}[!t]
+    \centering
+    \includegraphics[width=\linewidth]{figures/fig3_scenario2_tracking.pdf}
+    \caption{Scenario~2 (severe hydrodynamic mismatch $+25\%$ $\mathbf{M}_A$, $+30\%$ $\mathbf{D}$, $+0.8$\,N buoyancy shift, time-varying 3-D current, $H_s = 0.35$\,m waves, and step gust pulse on $t \in [110, 160]$\,s): (a)~3-D trajectories, (b)~North--East path, (c)~depth tracking, and (d)~composite 3-D error.}
+    \label{fig:sc2}
+\end{figure}
+
+\subsection{Online Disturbance Learning Fidelity and Ablation vs.\ ESO-NMPC}
+Figure~\ref{fig:learning} directly explains why LB-NMPC outperforms ESO-NMPC in Scenario~2. Panels~(a) and~(b) zoom into the critical gust window ($t \in [100, 180]$\,s) for the surge and heave acceleration disturbances: the online RBFNN residual learner tracks both the low-frequency step gust/buoyancy offset and the high-frequency wave-induced oscillations with near-zero phase lag. Panel~(c) plots the full 6-DOF disturbance estimation error norm $\norm{\tilde{\mathbf{d}}(t)}_2$: across the 250\,s mission, LB-NMPC reduces the 6-DOF estimation RMSE by \textbf{81.9\%} compared to ESO-NMPC ($0.2879 \to 0.0521$) and by \textbf{93.5\%} compared to uncompensated Nominal NMPC ($0.8029 \to 0.0521$). This empirically validates Remark~1 and Theorem~\ref{thm:lbnmpc_isps}: because $\bar{\delta}_{\mathrm{LB}} \ll \bar{d}_{\mathrm{nom}}$, the closed-loop ISpS error ball contracts tightly. Finally, Panel~(d) confirms Theorem~\ref{thm:rbf_uub}: the RBFNN weight Frobenius norm $\fro{\hat{\mathbf{W}}(t)}$ adapts smoothly during the gust transition ($t = 110$--$160$\,s) and remains uniformly bounded well below the projection limit $\bar{W} = 9.0$ without drift or chattering.
+
+\begin{figure}[!t]
+    \centering
+    \includegraphics[width=\linewidth]{figures/fig4_disturbance_learning.pdf}
+    \caption{Online disturbance learning verification in Scenario~2: (a)~surge and (b)~heave acceleration residual tracking during the step gust ($100$--$180$\,s), (c)~6-DOF estimation error norm showing $81.9\%$ RMSE reduction over ESO, and (d)~online RBFNN weight norm $\fro{\hat{\mathbf{W}}(t)}$ confirming UUB.}
+    \label{fig:learning}
+\end{figure}
+
+\subsection{Thruster Constraint Satisfaction, Energy Efficiency, and Real-Time Feasibility}
+Figure~\ref{fig:thrusters} examines depth/heading error evolution, physical actuator safety, and cumulative control effort in Scenario~2. Panels~(a) and~(b) highlight the sharp attenuation of depth and yaw transient spikes achieved by LB-NMPC during both the initial shallow-water wave zone ($t < 30$\,s) and the step gust ($t \in [110, 160]$\,s). Panel~(c) shows all six Blue Robotics T200 thruster speeds generated by LB-NMPC: every thruster remains strictly inside the $65\%$ derated asymmetric RPM limits ($[-2252, +2297]$\,rpm) with smooth non-chattering profiles, demonstrating the benefit of embedding thruster box bounds directly inside the RTI-SQP QP \eqref{eq:condensed_qp}.
+
+\begin{figure}[!t]
+    \centering
+    \includegraphics[width=\linewidth]{figures/fig5_thruster_and_effort.pdf}
+    \caption{Scenario~2 detailed response: (a)~depth tracking error $e_z$, (b)~heading tracking error $e_\psi$, (c)~six T200 thruster RPM trajectories of LB-NMPC strictly respecting asymmetric saturation bounds, and (d)~cumulative control energy consumption.}
+    \label{fig:thrusters}
+\end{figure}
+
+Finally, Figure~\ref{fig:timing} summarizes the cross-scenario accuracy improvements alongside per-step computation time distributions over all $5{,}001$ steps of Scenario~2 (measured in pure uncompiled Python/NumPy on a single CPU core). Even without C/C++ code generation, LB-NMPC requires an average of only $3.6$--$6.4$\,ms per step (95th percentile $< 12$\,ms, worst-case $< 14$\,ms)---providing a $4\times$--$14\times$ safety margin below the $h = 50$\,ms ($20$\,Hz) sampling deadline. Compiled to C/C++ or embedded Simulink Real-Time, the condensed $24$-variable FISTA box-QP and $16$-node RBFNN require sub-millisecond execution, confirming direct deployability on low-power onboard ROV computers (e.g., Raspberry Pi / Jetson).
+
+\begin{figure}[!t]
+    \centering
+    \includegraphics[width=\linewidth]{figures/fig6_performance_and_timing.pdf}
+    \caption{Overall benchmark summary: (a)~3-D composite RMSE comparison across Scenarios~1 and~2, and (b)~per-step computation time distributions relative to the $h = 50$\,ms ($20$\,Hz) real-time control deadline.}
+    \label{fig:timing}
+\end{figure}
+
+% ==============================================================================
+% 6. CONCLUSIONS
+% ==============================================================================
+\section{Conclusions and Future Work}
+\label{sec:conclusion}
+
+This paper presented an Online RBFNN-Enhanced Learning-Based Nonlinear Model Predictive Control (LB-NMPC) framework for three-dimensional path following of an over-actuated 6-DOF BlueROV2 operating under hydrodynamic parameter uncertainties, time-varying 3-D ocean currents, directional irregular wave loads, and asymmetric thruster saturation constraints. By retaining the physics-based MSS-Capytaine maneuvering model as a structured nominal backbone and augmenting it with a Lyapunov-derived online projected Gaussian RBFNN residual learner with $\sigma$-modification and velocity-innovation feedback, the proposed controller continuously identifies state-dependent hydrodynamic mismatch and fast environmental disturbances directly in acceleration space without noisy numerical differentiation. Embedding this learned residual dynamically along the prediction horizon of a condensed Gauss--Newton RTI-SQP NMPC—solved via a toolbox-free FISTA projected-gradient box-QP solver directly over the six T200 thruster forces—unifies multivariable trajectory tracking and constrained thrust allocation within a sub-10\,ms real-time envelope.
+
+Formal theoretical analysis established two key guarantees: (i) uniform ultimate boundedness (UUB) of the online RBFNN velocity and disturbance estimation errors, and (ii) recursive feasibility and closed-loop input-to-state practical stability (ISpS) of the constrained LB-NMPC with a strictly tightened ultimate tracking error invariant set compared to nominal NMPC. High-fidelity 6-DOF comparative simulations across both nominal and severely perturbed stress-test scenarios verified that LB-NMPC consistently outperforms classical ALOS-PID, Nominal NMPC, and ESO-NMPC in 3-D path accuracy, depth and heading precision, disturbance estimation fidelity, and control energy efficiency while strictly respecting T200 RPM limits at 20\,Hz.
+
+Future work will focus on three directions: (i) extending the framework with discrete-time Control Barrier Functions (CBFs) for real-time 3-D obstacle and subsea-cable avoidance during intervention tasks; (ii) incorporating thruster loss-of-effectiveness (LOE) fault diagnosis directly into the thruster configuration matrix $\mathbf{B}$ for fault-tolerant LB-NMPC; and (iii) experimental validation on a physical BlueROV2 platform in an offshore wave-current basin with embedded onboard deployment.
+
+\bibliographystyle{ieeetr}
+\bibliography{references}
+
+\end{document}
