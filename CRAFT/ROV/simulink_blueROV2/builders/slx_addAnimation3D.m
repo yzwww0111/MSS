@@ -1,0 +1,46 @@
+function subPath = slx_addAnimation3D(parentModel, name, pos)
+% slx_addAnimation3D  Add the real-time 3-D BlueROV2 visualization subsystem
+% (`Animation_3D_Viewer`) to a Simulink model.
+%
+% Inputs:
+%   Port 1: eta   (6)  地球 NED 位姿 [N, E, D, phi, theta, psi]
+%   Port 2: z_d   (1)  期望深度 (m)
+%   Port 3: psi_d (1)  期望航向 (rad)
+%   Port 4: y_e   (1)  横向跟踪误差 (m)
+%
+% Controlled by simParams.anim.enable (true = show live 3-D animation).
+
+subPath = [parentModel '/' name];
+add_block('simulink/Ports & Subsystems/Subsystem', subPath, ...
+    'Position', pos, 'BackgroundColor', 'magenta');
+slx_clearSubsystem(subPath);
+slx_tag(subPath, '三维实时动画显示');
+
+inSpecs = {'eta','6'; 'z_d','1'; 'psi_d','1'; 'y_e','1'};
+for i = 1:size(inSpecs, 1)
+    y = 35 + (i - 1) * 50;
+    add_block('simulink/Ports & Subsystems/In1', [subPath '/' inSpecs{i,1}], ...
+        'Port', num2str(i), 'PortDimensions', inSpecs{i,2}, 'SampleTime', '-1', ...
+        'Position', [30 y 60 y+14]);
+end
+
+add_block('simulink/User-Defined Functions/Level-2 MATLAB S-Function', ...
+    [subPath '/Anim3D_Core'], ...
+    'FunctionName', 'sfun_BlueROV2_3DAnim', ...
+    'Parameters', 'simParams', ...
+    'Position', [170 40 360 205]);
+slx_tag([subPath '/Anim3D_Core'], '实时3D航行器与轨迹动画');
+
+for i = 1:size(inSpecs, 1)
+    add_line(subPath, [inSpecs{i,1} '/1'], ['Anim3D_Core/' num2str(i)], 'autorouting', 'on');
+end
+
+slx_addAnnotation(subPath, ...
+    sprintf(['【实时三维动画模块】Animation_3D_Viewer (刷新周期 Ts = 0.20 s)\n' ...
+             '功能: 仿真运行时实时弹出三维窗口，同步显示：\n' ...
+             '  • 蓝色水面、航路点 W1~W5 垂线与期望深度轨迹 (虚线)\n' ...
+             '  • BlueROV2 三维姿态机身 (黄顶浮力块 + 红/绿/蓝体坐标轴)\n' ...
+             '  • 红色实际三维航迹、实时深度误差垂线及顶部 HUD 状态栏\n' ...
+             '开关: 在工作区设置 simParams.anim.enable = false 可关闭动画以加速批量验证']), ...
+    [20 -115], 'white');
+end

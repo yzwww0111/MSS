@@ -215,10 +215,13 @@ slx_addAnnotation(modelName, ...
     [1140 315], 'yellow');
 
 % ------------------------------------------------------------------------------
-% 7. SAVE MODEL
+% 7. SAVE MODEL (+ APPLY CHINESE SIGNAL LABELS & 3-D ANIMATION)
 % ------------------------------------------------------------------------------
 save_system(modelName, modelFile);
-modeStr = 'FULL 4-MODULE PURE-SIMULINK';
+if populateInternals
+    annotate_and_add_anim(modelName, false);
+end
+modeStr = 'FULL 4-MODULE PURE-SIMULINK + 3D ANIMATION';
 if ~populateInternals, modeStr = 'STUB SKELETON'; end
 fprintf('[build_SIMblueROV2_top] Saved (%s): %s\n', modeStr, modelFile);
 

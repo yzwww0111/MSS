@@ -263,6 +263,11 @@ end
 % C. VERIFY FULL CLOSED-LOOP SYSTEM (SIMblueROV2_System.slx vs SIMblueROV2.m)
 % ==============================================================================
 function res = verifyFullSystem(simParams, makePlots)
+prevAnim = simParams.anim.enable;
+simParams.anim.enable = logical(makePlots);
+assignin('base', 'simParams', simParams);
+cleanupAnim = onCleanup(@() assignin('base', 'simParams', setfield(simParams, 'anim', setfield(simParams.anim, 'enable', prevAnim)))); %#ok<SFLD,NASGU>
+
 simOut = sim('SIMblueROV2_System', 'ReturnWorkspaceOutputs', 'on');
 logs = simOut.get('logsout');
 t = simParams.guid.t_ref;

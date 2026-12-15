@@ -263,6 +263,14 @@ simParams.wave.nFreq = nFreq;
 simParams.wave.nDir = nDir;
 simParams.wave.P_126 = [1 0 0; 0 1 0; 0 0 0; 0 0 0; 0 0 0; 0 0 1]; % [6 x 3]
 
+% ------------------------------------------------------------------------------
+% 11. REAL-TIME 3-D ANIMATION VIEWER SETTINGS
+% ------------------------------------------------------------------------------
+simParams.anim.enable = true;        % Set false for headless/fast batch runs
+simParams.anim.Ts = 0.20;            % Animation refresh interval (s)
+simParams.anim.vehicleScale = 3.0;   % Visual scale factor for 0.45m ROV in 20m arena
+simParams.anim.pauseSec = 0.0;       % Optional extra wall-clock delay per frame (s)
+
 % Export to base workspace for Simulink block parameters
 assignin('base', 'simParams', simParams);
 fprintf('[init_SIMblueROV2] Initialized simParams for BlueROV2 (h=%.2fs, T=%.0fs, RAO Ts=%.2fs).\n', ...
