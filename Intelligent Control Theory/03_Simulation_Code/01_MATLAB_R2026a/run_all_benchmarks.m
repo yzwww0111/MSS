@@ -18,10 +18,10 @@ if nargin < 1
     makePlots = true;
 end
 
-% Add local MSS repository paths first to avoid shadowing
+% Add local MATLAB subfolders and MSS repository paths first to avoid shadowing
 thisDir = fileparts(mfilename('fullpath'));
 mssRoot = fileparts(fileparts(fileparts(thisDir)));
-addpath(thisDir, '-begin');
+addpath(genpath(thisDir), '-begin');
 addpath(genpath(fullfile(mssRoot, 'LIBRARY')), '-begin');
 addpath(genpath(fullfile(mssRoot, 'HYDRO')), '-begin');
 addpath(genpath(fullfile(mssRoot, 'GNC')), '-begin');

@@ -1,6 +1,6 @@
 # 论文导读与投稿指南（中文导览）
 
-> **英文手稿源文件**：[main.tex](./main.tex) | **参考文献库**：[references.bib](./references.bib) | **高清矢量图目录**：[figures/](./figures/)
+> **英文手稿源文件**：[main.tex](./01_LaTeX_Source/main.tex) | **参考文献库**：[references.bib](./01_LaTeX_Source/references.bib) | **矢量图目录**：[01_LaTeX_Source/figures/](./01_LaTeX_Source/figures/) | **高清 PNG 图集**：[02_Figures_HighRes_PNG/](./02_Figures_HighRes_PNG/)
 
 ## 一、论文题目与拟投高影响因子期刊建议
 - **英文题目**：*Online RBFNN-Enhanced Nonlinear Model Predictive Control for 3-D Path Following of an Over-Actuated BlueROV2 under Ocean Currents, Wave Loads, and Hydrodynamic Uncertainties*
@@ -23,6 +23,6 @@
    - **Theorem 2（闭环递推可行性与输入到状态实用稳定性 ISpS）**：基于移位热启动与局部 DARE 终端反馈构造可行候选序列，证明最优值函数 $J_k^*$ 满足 ISS-Lyapunov 下降不等式，且稳态跟踪误差球半径随 $\bar{\delta}_{\mathrm{LB}} \ll \bar{d}_{\mathrm{nom}}$ 显著收缩。
 
 ## 三、Overleaf 一键编译说明
-1. 将整个 `research_intelligent_control/paper/` 文件夹（包含 `main.tex`、`references.bib` 和 `figures/` 下的全部 `.pdf` 矢量图）打包为 `.zip` 上传至 [Overleaf](https://www.overleaf.com/)。
+1. 将整个 `Intelligent Control Theory/02_Paper_Manuscript/01_LaTeX_Source/` 文件夹（包含 `main.tex`、`references.bib` 和 `figures/` 下的全部 `.pdf` 矢量图）打包为 `.zip` 上传至 [Overleaf](https://www.overleaf.com/)。
 2. 编译器选择 `pdfLaTeX`，点击 **Recompile** 即可生成完整排版 PDF。
 3. 若需按目标期刊官方模板排版（如 Elsevier `elsarticle` 或 `IEEEtran`），只需替换 `\documentclass` 与作者栏格式，正文所有公式、定理、表格与矢量图均可零修改复用。

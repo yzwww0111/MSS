@@ -972,8 +972,13 @@ def run_scenario(model, scenario_name, controller_name,
 def main():
     repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
     mat_path = os.path.join(repo_root, "HYDRO", "vessels_capytaine", "blueROV2", "blueROV2.mat")
-    out_dir = os.path.join(repo_root, "research_intelligent_control", "paper", "figures")
-    os.makedirs(out_dir, exist_ok=True)
+    ict_root = os.path.join(repo_root, "Intelligent Control Theory")
+    pdf_dir = os.path.join(ict_root, "02_Paper_Manuscript", "01_LaTeX_Source", "figures")
+    png_dir = os.path.join(ict_root, "02_Paper_Manuscript", "02_Figures_HighRes_PNG")
+    data_dir = os.path.join(ict_root, "04_Experimental_Data")
+    os.makedirs(pdf_dir, exist_ok=True)
+    os.makedirs(png_dir, exist_ok=True)
+    os.makedirs(data_dir, exist_ok=True)
 
     model = load_bluerov2_model(mat_path, w0_spectrum=3.0)
     controllers = ["ALOS-PID", "Nominal-NMPC", "ESO-NMPC", "LB-NMPC"]
@@ -1002,16 +1007,18 @@ def main():
                   f"d_err={m['Dist_RMSE_acc']:.4f}")
 
     # Save metrics JSON
-    summary_path = os.path.join(repo_root, "research_intelligent_control", "code", "python_sim", "results_summary.json")
+    summary_path = os.path.join(data_dir, "results_summary.json")
     with open(summary_path, "w", encoding="utf-8") as f:
         json.dump(summary_table, f, indent=2)
     print(f"\nSaved metrics summary to: {summary_path}")
 
-    # Generate publication-quality figures
-    generate_figures(all_results, summary_table, out_dir)
+    # Generate publication-quality figures (PDF into LaTeX figures/, PNG into HighRes folder)
+    generate_figures(all_results, summary_table, pdf_dir, png_dir)
 
 
-def generate_figures(all_results, summary_table, out_dir):
+def generate_figures(all_results, summary_table, pdf_dir, png_dir=None):
+    if png_dir is None:
+        png_dir = pdf_dir
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -1051,8 +1058,8 @@ def generate_figures(all_results, summary_table, out_dir):
     }
 
     def save_fig(fig, name):
-        fig.savefig(os.path.join(out_dir, f"{name}.pdf"), bbox_inches="tight")
-        fig.savefig(os.path.join(out_dir, f"{name}.png"), bbox_inches="tight", dpi=300)
+        fig.savefig(os.path.join(pdf_dir, f"{name}.pdf"), bbox_inches="tight")
+        fig.savefig(os.path.join(png_dir, f"{name}.png"), bbox_inches="tight", dpi=300)
         plt.close(fig)
         print(f"  [FIG] Saved {name}.pdf & .png")
 

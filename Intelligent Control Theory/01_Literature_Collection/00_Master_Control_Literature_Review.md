@@ -2,7 +2,14 @@
 
 > **说明**：本文档专为 `yzwww0111/MSS` 仓库中的 **BlueROV2 水下航行器非线性模型预测控制（NMPC）与学习型智能控制** 研究方向系统整理。共精选收录 **28 篇** 来自控制理论、机器人与海洋工程领域顶级期刊/权威专著的高质量文献（包括 *Automatica*、*IEEE TIE*、*IEEE T-RO*、*IEEE TCST*、*IEEE TSMC*、*IEEE TNN*、*IEEE RA-L*、*IEEE JOE*、*IEEE/ASME TMECH*、*SIAM J. Control Optim.*、*Annual Review of Control, Robotics, and Autonomous Systems*、*Ocean Engineering* 等）。
 >
-> 所有文献均已核验真实作者、卷期页码与 DOI，配套标准 BibTeX 数据库见 [references.bib](./references.bib)。
+> 所有文献均已核验真实作者、卷期页码与 DOI，配套标准 BibTeX 数据库见 [references.bib](./06_BibTeX_Database/references.bib)。
+>
+> **按控制方向细分专题笔记**：
+> - [专题一：NMPC 稳定性、ISS 与实时迭代](./01_NMPC_Stability_and_RTI/NMPC_Foundations_Notes.md)
+> - [专题二：学习型 / 神经网络 MPC](./02_Learning_Based_and_Neural_MPC/Learning_MPC_Notes.md)
+> - [专题三：水下航行器 (AUV/ROV) 约束 MPC](./03_Underwater_Vehicle_MPC/AUV_ROV_MPC_Notes.md)
+> - [专题四：扰动观测器 (DOB/ESO) 与神经网络自适应](./04_Disturbance_Observer_and_Adaptive_NN/DOB_ESO_RBFNN_Notes.md)
+> - [专题五：海洋水动力建模与 ALOS 制导律](./05_Marine_Modeling_and_ALOS_Guidance/Hydrodynamics_ALOS_Notes.md)
 
 ---
 
