@@ -9,11 +9,16 @@ function simParams = init_SIMblueROV2()
 % and CRAFT/ROV/models/blueROV2.m so that the Simulink model reproduces the
 % original .m simulation results.
 
-% Ensure MSS toolbox paths are available if run directly
+% Ensure all required MSS toolbox paths (CRAFT, GNC, HYDRO, LIBRARY) are available
 thisDir = fileparts(mfilename('fullpath'));
 mssRoot = fileparts(fileparts(fileparts(thisDir)));
-if isempty(which('blueROV2')) && exist(fullfile(mssRoot, 'CRAFT', 'ROV', 'models', 'blueROV2.m'), 'file')
-    addpath(genpath(mssRoot));
+if isempty(which('blueROV2')) || isempty(which('eulerang')) || isempty(which('waveInitialization'))
+    for sub = {'CRAFT', 'GNC', 'HYDRO', 'LIBRARY'}
+        sd = fullfile(mssRoot, sub{1});
+        if exist(sd, 'dir')
+            addpath(genpath(sd));
+        end
+    end
 end
 buildersDir = fullfile(thisDir, 'builders');
 if exist(buildersDir, 'dir') && isempty(which('populate_Guidance'))
