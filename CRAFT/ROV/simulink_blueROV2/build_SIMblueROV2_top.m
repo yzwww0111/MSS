@@ -39,6 +39,8 @@ if bdIsLoaded(modelName)
     close_system(modelName, 0);
 end
 
+wState = warning('off', 'Simulink:Engine:ModelNameShadowing');
+cObj = onCleanup(@() warning(wState)); %#ok<NASGU>
 new_system(modelName);
 
 % ------------------------------------------------------------------------------

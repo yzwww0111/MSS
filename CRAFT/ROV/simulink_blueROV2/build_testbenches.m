@@ -702,6 +702,8 @@ end
 % ==============================================================================
 function mName = startTestModel(mName, stopTimeStr)
 if bdIsLoaded(mName), close_system(mName, 0); end
+wState = warning('off', 'Simulink:Engine:ModelNameShadowing');
+cObj = onCleanup(@() warning(wState)); %#ok<NASGU>
 new_system(mName);
 slx_configureAutoInit(mName, stopTimeStr);
 end
